@@ -275,5 +275,24 @@ namespace Jellyfin.Providers.Tests.Tmdb
                 OriginalName = originalName,
                 FirstAirDate = new DateTime(year, 6, 1, 0, 0, 0, DateTimeKind.Utc)
             };
+
+        [Theory]
+        [InlineData("Attack on Titan", "Attack on Titan", true)]
+        [InlineData("Attack on Titan", "Attack on Titan: The Final Season", true)]
+        [InlineData("A Christmas Number One", "A Christmas No. 1", true)]
+        [InlineData("Wall-E", "WALL·E", true)]
+        [InlineData("Shingeki no Kyojin", "Attack on Titan", false)]
+        [InlineData("Naruto Shippuden", "The Good Doctor", false)]
+        [InlineData("Naruto Shippuden", "Naruto", true)]
+        public static void IsRelatedTitle_ComparesNameWithTitle(string name, string title, bool expected)
+        {
+            Assert.Equal(expected, TmdbUtils.IsRelatedTitle(name, title, null));
+        }
+
+        [Fact]
+        public static void IsRelatedTitle_AnyTitleMayMatch()
+        {
+            Assert.True(TmdbUtils.IsRelatedTitle("Shingeki no Kyojin", "Attack on Titan", "Shingeki no Kyojin"));
+        }
     }
 }

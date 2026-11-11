@@ -560,8 +560,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
                 if (extractableStreams.Count > 0)
                 {
-                    await ExtractAllExtractableSubtitlesInternal(mediaSource, extractableStreams, cancellationToken, lowPriority).ConfigureAwait(false);
-                    await ExtractAllExtractableSubtitlesMKS(mediaSource, extractableStreams, cancellationToken, lowPriority).ConfigureAwait(false);
+                    await ExtractAllExtractableSubtitlesInternal(mediaSource, extractableStreams, lowPriority, cancellationToken).ConfigureAwait(false);
+                    await ExtractAllExtractableSubtitlesMKS(mediaSource, extractableStreams, lowPriority, cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -577,8 +577,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         private async Task ExtractAllExtractableSubtitlesMKS(
            MediaSourceInfo mediaSource,
            List<MediaStream> subtitleStreams,
-           CancellationToken cancellationToken,
-           bool lowPriority)
+           bool lowPriority,
+           CancellationToken cancellationToken)
         {
             var mksFiles = new List<string>();
 
@@ -657,8 +657,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         private async Task ExtractAllExtractableSubtitlesInternal(
             MediaSourceInfo mediaSource,
             List<MediaStream> subtitleStreams,
-            CancellationToken cancellationToken,
-            bool lowPriority)
+            bool lowPriority,
+            CancellationToken cancellationToken)
         {
             var inputPath = _mediaEncoder.GetInputPathArgument(mediaSource.Path, mediaSource);
             var outputPaths = new List<string>();

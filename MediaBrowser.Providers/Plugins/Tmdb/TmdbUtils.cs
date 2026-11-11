@@ -226,6 +226,43 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
             return best;
         }
 
+        /// <summary>
+        /// Checks that a search result has something to do with the name an item was looked up by: the same title,
+        /// a title that starts with it, or at least half of its words in common.
+        /// </summary>
+        /// <remarks>
+        /// TMDb also matches on titles it does not return (translations, romanizations), so a result that fails
+        /// this check on its main titles is not necessarily wrong; callers confirm it against the alternative titles.
+        /// </remarks>
+        /// <param name="name">The parsed name of the local item.</param>
+        /// <param name="titles">The titles of the result.</param>
+        /// <returns><c>true</c> if one of the titles is related to the name.</returns>
+        public static bool IsRelatedTitle(string? name, params string?[] titles)
+        {
+            var normalizedName = NormalizeTitle(name);
+            if (normalizedName.Length == 0)
+            {
+                return true;
+            }
+
+            var nameWords = normalizedName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var title in titles)
+            {
+                if (ScoreTitle(normalizedName, title) > 0)
+                {
+                    return true;
+                }
+
+                var titleWords = NormalizeTitle(title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (nameWords.Count(titleWords.Contains) * 2 >= nameWords.Length && titleWords.Length > 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static int ScoreTitle(string normalizedName, string? title)
         {
             var normalizedTitle = NormalizeTitle(title);

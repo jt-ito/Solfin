@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
 using Jellyfin.Server.Implementations.FullSystemBackup;
@@ -118,6 +119,45 @@ public sealed class BackupServiceTests : IDisposable
         // The corrupt row must be skipped, but the valid row must still make it into the backup.
         var singleRow = Assert.Single(rows);
         Assert.Equal(validItemId, singleRow.GetProperty("ItemId").GetGuid());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateBackupAsync_JellyfinCompatible_DropsToridameSettingsAndUsesUpstreamVersion(bool jellyfinCompatible)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using (var ctx = CreateDbContext())
+        {
+            var user = new User("tester", "Default", "Default");
+            user.Preferences.Add(new Preference(PreferenceKind.DisableWatchHistory, "true"));
+            user.Preferences.Add(new Preference(PreferenceKind.HiddenContent, "11111111-1111-1111-1111-111111111111"));
+            user.Preferences.Add(new Preference(PreferenceKind.HiddenContentPin, "salt:hash"));
+            user.Preferences.Add(new Preference(PreferenceKind.OrderedViews, "a,b"));
+            ctx.Users.Add(user);
+            await ctx.SaveChangesAsync(cancellationToken).ConfigureAwait(true);
+        }
+
+        var manifest = await CreateBackupService()
+            .CreateBackupAsync(new BackupOptionsDto { JellyfinCompatible = jellyfinCompatible })
+            .ConfigureAwait(true);
+
+        // The archive of the official kind is labelled with the first release of the version, which the official server accepts.
+        Assert.Equal(jellyfinCompatible ? new Version(10, 11, 0, 0) : new Version(10, 11, 0), manifest.ServerVersion);
+
+        using var archive = await ZipFile.OpenReadAsync(manifest.Path, cancellationToken).ConfigureAwait(true);
+        var entry = archive.GetEntry("Database/Preferences.json");
+        Assert.NotNull(entry);
+
+        await using var entryStream = await entry!.OpenAsync(cancellationToken).ConfigureAwait(true);
+        using var document = await JsonDocument.ParseAsync(entryStream, cancellationToken: cancellationToken).ConfigureAwait(true);
+        var kinds = document.RootElement.EnumerateArray().Select(row => row.GetProperty("Kind").GetInt32()).ToList();
+
+        Assert.Contains((int)PreferenceKind.OrderedViews, kinds);
+        Assert.Equal(!jellyfinCompatible, kinds.Contains((int)PreferenceKind.DisableWatchHistory));
+        Assert.Equal(!jellyfinCompatible, kinds.Contains((int)PreferenceKind.HiddenContent));
+        Assert.Equal(!jellyfinCompatible, kinds.Contains((int)PreferenceKind.HiddenContentPin));
     }
 
     private BackupService CreateBackupService()

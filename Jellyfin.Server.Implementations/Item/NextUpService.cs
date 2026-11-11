@@ -49,7 +49,24 @@ public class NextUpService : INextUpService
         var query = context.BaseItems
             .AsNoTracking()
             .Where(i => filter.TopParentIds.Contains(i.TopParentId!.Value))
-            .Where(i => i.Type == _itemTypeLookup.BaseItemKindNames[BaseItemKind.Episode])
+            .Where(i => i.Type == _itemTypeLookup.BaseItemKindNames[BaseItemKind.Episode]);
+
+        // Nothing from a private library that is locked comes up.
+        var privateIds = filter.PrivateLibraryIds;
+        if (privateIds.Length > 0)
+        {
+            query = query.Where(i => !i.TopParentId.HasValue || !privateIds.Contains(i.TopParentId.Value));
+        }
+
+        // A show or a season the user hid does not come up as Next Up.
+        var hiddenIds = filter.HiddenItemIds;
+        if (hiddenIds.Length > 0)
+        {
+            query = query.Where(i => (!i.SeriesId.HasValue || !hiddenIds.Contains(i.SeriesId.Value))
+                && (!i.SeasonId.HasValue || !hiddenIds.Contains(i.SeasonId.Value)));
+        }
+
+        var seriesKeys = query
             .Join(
                 context.UserData.AsNoTracking().Where(e => e.ItemId != EF.Constant(BaseItemRepository.PlaceholderId)),
                 i => new { UserId = filter.User.Id, ItemId = i.Id },
@@ -63,10 +80,10 @@ public class NextUpService : INextUpService
 
         if (filter.Limit.HasValue)
         {
-            query = query.Take(filter.Limit.Value);
+            seriesKeys = seriesKeys.Take(filter.Limit.Value);
         }
 
-        return query.ToArray();
+        return seriesKeys.ToArray();
     }
 
     /// <inheritdoc />
@@ -209,6 +226,14 @@ public class NextUpService : INextUpService
             .Where(e => !e.IsVirtualItem)
             .Where(DescendantQueryHelper.IsUnplayedBy(userId));
         allUnplayedBase = _queryHelpers.ApplyAccessFiltering(context, allUnplayedBase, filter);
+
+        // An episode the user hid is not offered as the next one.
+        var hiddenEpisodeIds = filter.HiddenItemIds;
+        if (hiddenEpisodeIds.Length > 0)
+        {
+            allUnplayedBase = allUnplayedBase.Where(e => !hiddenEpisodeIds.Contains(e.Id));
+        }
+
         var allUnplayedCandidates = allUnplayedBase
             .Select(e => new
             {

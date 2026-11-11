@@ -73,5 +73,30 @@ public enum PreferenceKind
     /// <summary>
     /// Set (to any value) when playback should not be recorded in the user's watch history.
     /// </summary>
-    DisableWatchHistory = 13
+    DisableWatchHistory = 13,
+
+    /// <summary>
+    /// The ids of items the user has hidden from lists, separated by commas.
+    /// </summary>
+    HiddenContent = 14,
+
+    /// <summary>
+    /// The salted hash of the PIN that protects the hidden content list.
+    /// </summary>
+    HiddenContentPin = 15,
+
+    /// <summary>
+    /// Set (to any value) when the user does not want what they watch to show in the household activity feed.
+    /// </summary>
+    HideActivity = 16,
+
+    /// <summary>
+    /// The user's bookmarks in videos, as item id and second pairs like 0a1b...:3600, separated by commas.
+    /// </summary>
+    Bookmarks = 17,
+
+    /// <summary>
+    /// The ids of the libraries the user hid behind their PIN, separated by commas.
+    /// </summary>
+    PrivateLibraries = 18
 }

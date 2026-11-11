@@ -15,6 +15,7 @@ namespace MediaBrowser.Model.Configuration
             TypeOptions = Array.Empty<TypeOptions>();
             DisabledSubtitleFetchers = Array.Empty<string>();
             DisabledMediaSegmentProviders = Array.Empty<string>();
+            EnabledMediaSegmentProviders = Array.Empty<string>();
             MediaSegmentProviderOrder = Array.Empty<string>();
             SubtitleFetcherOrder = Array.Empty<string>();
             DisabledLocalMetadataReaders = Array.Empty<string>();
@@ -98,6 +99,11 @@ namespace MediaBrowser.Model.Configuration
         public string[] SubtitleFetcherOrder { get; set; }
 
         public string[] DisabledMediaSegmentProviders { get; set; }
+
+        /// <summary>
+        /// Gets or sets the media segment providers that are turned on in this library. Only the one that is off until then matters.
+        /// </summary>
+        public string[] EnabledMediaSegmentProviders { get; set; }
 
         public string[] MediaSegmentProviderOrder { get; set; }
 

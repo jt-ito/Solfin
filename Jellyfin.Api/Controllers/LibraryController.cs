@@ -26,6 +26,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Activity;
 using MediaBrowser.Model.Configuration;
@@ -923,7 +924,7 @@ public class LibraryController : BaseJellyfinApiController
             .Select(i => new LibraryOptionInfoDto
             {
                 Name = i.Name,
-                DefaultEnabled = true
+                DefaultEnabled = !string.Equals(i.Name, SegmentDetectionInfo.ProviderName, StringComparison.Ordinal)
             })
             .DistinctBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();

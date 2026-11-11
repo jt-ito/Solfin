@@ -635,6 +635,9 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<IDirectoryService, DirectoryService>();
 
             serviceCollection.AddSingleton<IMediaSegmentManager, MediaSegmentManager>();
+            serviceCollection.AddSingleton<Library.Segments.IntroCreditsSegmentProvider>();
+            serviceCollection.AddSingleton<IMediaSegmentProvider>(sp => sp.GetRequiredService<Library.Segments.IntroCreditsSegmentProvider>());
+            serviceCollection.AddSingleton<ISegmentDetectionDiagnostics>(sp => sp.GetRequiredService<Library.Segments.IntroCreditsSegmentProvider>());
         }
 
         /// <summary>

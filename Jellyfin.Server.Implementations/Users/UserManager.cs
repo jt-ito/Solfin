@@ -631,6 +631,16 @@ namespace Jellyfin.Server.Implementations.Users
                         $"The {user.Username} account is currently disabled. Please consult with your administrator.");
                 }
 
+                if (!user.HasPermission(PermissionKind.IsAdministrator)
+                    && MaintenanceMode.IsLockingOutUsers(_serverConfigurationManager.Configuration, DateTime.UtcNow))
+                {
+                    _logger.LogInformation(
+                        "Authentication request for {UserName} denied because the server is in maintenance (IP: {IP}).",
+                        username,
+                        remoteEndPoint);
+                    throw new SecurityException("The server is in maintenance. Only administrators can sign in right now.");
+                }
+
                 if (!user.HasPermission(PermissionKind.EnableRemoteAccess) &&
                     !_networkManager.IsInLocalNetwork(remoteEndPoint))
                 {

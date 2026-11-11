@@ -23,6 +23,7 @@ namespace Jellyfin.Database.Providers.Sqlite;
 public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
 {
     private const string BackupFolderName = "SQLiteBackups";
+    private const long MinimumFreePagesToVacuum = 2560;
     private readonly IApplicationPaths _applicationPaths;
     private readonly ILogger<SqliteDatabaseProvider> _logger;
 
@@ -199,23 +200,33 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
 
                 await context.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE)", cancellationToken).ConfigureAwait(false);
 
-                _logger.LogDebug(
-                    "Rebuilding jellyfin.db on disk, scratch space goes to {TempDirectory}",
-                    Environment.GetEnvironmentVariable("SQLITE_TMPDIR") ?? "SQLite's default temporary directory");
-                await context.Database.ExecuteSqlRawAsync("PRAGMA temp_store=1", cancellationToken).ConfigureAwait(false);
-                try
+                // A VACUUM rewrites the whole file and blocks every writer until it is done: playback progress,
+                // device activity and other saves wait for it, which can stall a stream for as long as it runs.
+                // Only pay that when there is space to win back.
+                if (await NeedsVacuumAsync(context, cancellationToken).ConfigureAwait(false))
                 {
-                    await context.Database.ExecuteSqlRawAsync("VACUUM", cancellationToken).ConfigureAwait(false);
-                }
-                finally
-                {
-                    // The connection goes back to the pool, so hand it over the way it was handed to us.
-                    if (tempStore is not null)
+                    _logger.LogDebug(
+                        "Rebuilding jellyfin.db on disk, scratch space goes to {TempDirectory}",
+                        Environment.GetEnvironmentVariable("SQLITE_TMPDIR") ?? "SQLite's default temporary directory");
+                    await context.Database.ExecuteSqlRawAsync("PRAGMA temp_store=1", cancellationToken).ConfigureAwait(false);
+                    try
                     {
-                        await context.Database.ExecuteSqlRawAsync(
-                            FormattableString.Invariant($"PRAGMA temp_store={tempStore.Value}"),
-                            CancellationToken.None).ConfigureAwait(false);
+                        await context.Database.ExecuteSqlRawAsync("VACUUM", cancellationToken).ConfigureAwait(false);
                     }
+                    finally
+                    {
+                        // The connection goes back to the pool, so hand it over the way it was handed to us.
+                        if (tempStore is not null)
+                        {
+                            await context.Database.ExecuteSqlRawAsync(
+                                FormattableString.Invariant($"PRAGMA temp_store={tempStore.Value}"),
+                                CancellationToken.None).ConfigureAwait(false);
+                        }
+                    }
+                }
+                else
+                {
+                    _logger.LogInformation("Not vacuuming jellyfin.db, there is little free space to reclaim");
                 }
 
                 // Statistics taken while the library is empty make the planner treat every table as one row and
@@ -236,6 +247,28 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
             {
                 await context.Database.CloseConnectionAsync().ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// Whether rebuilding the database file is worth it: at least about 10 MB (at the default page size) and a tenth of the file is free.
+    /// </summary>
+    /// <param name="pageCount">The number of pages in the file.</param>
+    /// <param name="freePages">The number of those pages that hold nothing.</param>
+    /// <returns>True when a VACUUM would win back a meaningful amount of space.</returns>
+    public static bool ShouldVacuum(long pageCount, long freePages)
+        => pageCount > 0 && freePages >= MinimumFreePagesToVacuum && freePages * 10 >= pageCount;
+
+    private static async Task<bool> NeedsVacuumAsync(JellyfinDbContext context, CancellationToken cancellationToken)
+    {
+        var command = context.Database.GetDbConnection().CreateCommand();
+        await using (command.ConfigureAwait(false))
+        {
+            command.CommandText = "PRAGMA page_count";
+            var pageCount = await ReadPragmaValueAsync(command, cancellationToken).ConfigureAwait(false);
+            command.CommandText = "PRAGMA freelist_count";
+            var freePages = await ReadPragmaValueAsync(command, cancellationToken).ConfigureAwait(false);
+            return ShouldVacuum(pageCount ?? 0, freePages ?? 0);
         }
     }
 

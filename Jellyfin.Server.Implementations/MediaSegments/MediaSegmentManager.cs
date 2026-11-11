@@ -54,7 +54,7 @@ public class MediaSegmentManager : IMediaSegmentManager
     public async Task RunSegmentPluginProviders(BaseItem baseItem, LibraryOptions libraryOptions, bool forceOverwrite, CancellationToken cancellationToken)
     {
         var providers = _segmentProviders
-            .Where(e => !libraryOptions.DisabledMediaSegmentProviders.Contains(e.Name, StringComparer.OrdinalIgnoreCase))
+            .Where(e => IsEnabled(e, libraryOptions))
             .OrderBy(i =>
                 {
                     var index = libraryOptions.MediaSegmentProviderOrder.IndexOf(i.Name);
@@ -235,7 +235,7 @@ public class MediaSegmentManager : IMediaSegmentManager
             if (filterByProvider)
             {
                 var providerIds = _segmentProviders
-                    .Where(e => !libraryOptions.DisabledMediaSegmentProviders.Contains(e.Name, StringComparer.OrdinalIgnoreCase))
+                    .Where(e => IsEnabled(e, libraryOptions))
                     .Select(f => GetProviderId(f.Name))
                     .ToArray();
                 if (providerIds.Length == 0)
@@ -253,6 +253,18 @@ public class MediaSegmentManager : IMediaSegmentManager
                 .Select(Map)
                 .ToArray();
         }
+    }
+
+    // Providers are on unless a library turns them off; only the intro and credits detection is off until a library turns it on
+    private static bool IsEnabled(IMediaSegmentProvider provider, LibraryOptions libraryOptions)
+    {
+        if (libraryOptions.DisabledMediaSegmentProviders.Contains(provider.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return !string.Equals(provider.Name, SegmentDetectionInfo.ProviderName, StringComparison.Ordinal)
+            || (libraryOptions.EnabledMediaSegmentProviders ?? []).Contains(provider.Name, StringComparer.OrdinalIgnoreCase);
     }
 
     private static MediaSegmentDto Map(MediaSegment segment)

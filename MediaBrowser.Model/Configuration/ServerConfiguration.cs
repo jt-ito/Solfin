@@ -220,6 +220,127 @@ public class ServerConfiguration : BaseApplicationConfiguration
     /// </summary>
     public bool WarnAboutTruncatedStreams { get; set; } = false;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether maintenance mode has been switched on by hand.
+    /// </summary>
+    public bool MaintenanceModeEnabled { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets when maintenance that was switched on by hand ends (UTC). Empty means until it is switched off.
+    /// </summary>
+    public DateTime? MaintenanceEndsAt { get; set; }
+
+    /// <summary>
+    /// Gets or sets the message shown to people during maintenance.
+    /// </summary>
+    public string MaintenanceMessage { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether only administrators may sign in and use the server during maintenance.
+    /// </summary>
+    public bool MaintenanceLockOutUsers { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether maintenance starts by itself every day.
+    /// </summary>
+    public bool MaintenanceScheduleEnabled { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets the time of day the daily maintenance starts, as HH:mm in the server's time zone.
+    /// </summary>
+    public string MaintenanceScheduleStart { get; set; } = "03:00";
+
+    /// <summary>
+    /// Gets or sets how many minutes the daily maintenance lasts.
+    /// </summary>
+    public int MaintenanceScheduleMinutes { get; set; } = 120;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the item pages show ratings from other sites (looked up through MDBList).
+    /// </summary>
+    public bool ExternalRatingsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the MDBList API key used to look up ratings. It stays on the server.
+    /// </summary>
+    public string MdbListApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether users can see what the others recently watched.
+    /// </summary>
+    public bool ActivityFeedEnabled { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether users can search for and request media through Seerr (Jellyseerr or Overseerr).
+    /// </summary>
+    public bool SeerrEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the address of the Seerr server, for example http://seerr:5055.
+    /// </summary>
+    public string SeerrUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the Seerr API key. It stays on the server.
+    /// </summary>
+    public string SeerrApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether item pages show where a title can be watched elsewhere (TMDb / JustWatch).
+    /// </summary>
+    public bool ElsewhereEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether item pages show reviews from TMDb.
+    /// </summary>
+    public bool TmdbReviewsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the TMDb API key used for Elsewhere and reviews. It stays on the server.
+    /// </summary>
+    public string TmdbApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether Sonarr and Radarr are connected: links on item pages and a downloads page, for administrators.
+    /// </summary>
+    public bool ArrEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the address of Sonarr.
+    /// </summary>
+    public string SonarrUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the Sonarr API key. It stays on the server.
+    /// </summary>
+    public string SonarrApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the address of Radarr.
+    /// </summary>
+    public string RadarrUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the Radarr API key. It stays on the server.
+    /// </summary>
+    public string RadarrApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets extra links for the side menu, one per line as "Name | https://address | icon". The icon is optional.
+    /// </summary>
+    public string CustomMenuLinks { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a paused video shows the title and synopsis over the picture.
+    /// </summary>
+    public bool PauseScreenEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets names that search should treat as the same, one group per line separated by "=" or ",",
+    /// for example "Attack on Titan = AoT, Shingeki no Kyojin".
+    /// </summary>
+    public string SearchAliases { get; set; } = string.Empty;
+
     public string[] CodecsUsed { get; set; } = Array.Empty<string>();
 
     public RepositoryInfo[] PluginRepositories { get; set; } = Array.Empty<RepositoryInfo>();

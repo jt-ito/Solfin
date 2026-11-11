@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
@@ -11,7 +13,7 @@ using Microsoft.Extensions.Logging;
 namespace Emby.Server.Implementations.ScheduledTasks.Tasks;
 
 /// <summary>
-/// Optimizes Jellyfin's database by issuing VACUUM and ANALYZE commands.
+/// Optimizes Jellyfin's database by issuing VACUUM (when there is space to reclaim) and ANALYZE commands, while nothing is playing (waiting a while for playback to end first).
 /// </summary>
 public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
 {
@@ -19,6 +21,7 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
     private readonly ILocalizationManager _localization;
     private readonly IJellyfinDatabaseProvider _jellyfinDatabaseProvider;
     private readonly ILibraryManager _libraryManager;
+    private readonly ISessionManager _sessionManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OptimizeDatabaseTask" /> class.
@@ -27,12 +30,15 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
     /// <param name="localization">Instance of the <see cref="ILocalizationManager"/> interface.</param>
     /// <param name="jellyfinDatabaseProvider">Instance of the JellyfinDatabaseProvider that can be used for provider specific operations.</param>
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
+    /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
     public OptimizeDatabaseTask(
         ILogger<OptimizeDatabaseTask> logger,
         ILocalizationManager localization,
         IJellyfinDatabaseProvider jellyfinDatabaseProvider,
-        ILibraryManager libraryManager)
+        ILibraryManager libraryManager,
+        ISessionManager sessionManager)
     {
+        _sessionManager = sessionManager;
         _logger = logger;
         _localization = localization;
         _jellyfinDatabaseProvider = jellyfinDatabaseProvider;
@@ -60,6 +66,16 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
     /// <inheritdoc />
     public bool IsLogged => true;
 
+    /// <summary>
+    /// Gets or sets how long to wait for playback to end before skipping this run.
+    /// </summary>
+    public TimeSpan MaxWait { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Gets or sets how often to look again while waiting.
+    /// </summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(15);
+
     /// <inheritdoc />
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
@@ -82,7 +98,17 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
             return;
         }
 
-        _logger.LogInformation("Vacuuming and analyzing jellyfin.db...");
+        // Rebuilding the database blocks everything that writes to it, including the saves that go with playback
+        // (progress, device activity). If someone is watching, give them a while to finish and run right after; if they
+        // are still watching when the wait is over, give up on this run. It is skipped, not queued: the next one
+        // comes with the next trigger.
+        if (!await WaitForPlaybackToEndAsync(cancellationToken).ConfigureAwait(false))
+        {
+            _logger.LogInformation("Skipping database optimization because something is still being played after waiting {Minutes} minutes.", MaxWait.TotalMinutes);
+            return;
+        }
+
+        _logger.LogInformation("Optimizing and analyzing jellyfin.db...");
 
         try
         {
@@ -92,5 +118,28 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
         {
             _logger.LogError(e, "Error while optimizing jellyfin.db");
         }
+    }
+
+    private bool IsSomethingPlaying() => _sessionManager.Sessions.Any(s => s.NowPlayingItem is not null);
+
+    private async Task<bool> WaitForPlaybackToEndAsync(CancellationToken cancellationToken)
+    {
+        if (!IsSomethingPlaying())
+        {
+            return true;
+        }
+
+        _logger.LogInformation("Database optimization is waiting for playback to end (up to {Minutes} minutes).", MaxWait.TotalMinutes);
+        var deadline = DateTime.UtcNow + MaxWait;
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+            if (!IsSomethingPlaying())
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

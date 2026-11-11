@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Model.Dto;
@@ -381,6 +383,90 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Gets the other titles TMDb knows a title by (translations, romanizations, abbreviations).
+        /// </summary>
+        /// <param name="tmdbId">The TMDb id.</param>
+        /// <param name="isMovie">Whether the id is a movie's; otherwise it is a series'.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The alternative titles; empty if there are none or they could not be fetched.</returns>
+        public async Task<IReadOnlyList<string>> GetAlternativeTitlesAsync(int tmdbId, bool isMovie, CancellationToken cancellationToken)
+        {
+            var key = $"alttitles-{isMovie}-{tmdbId.ToString(CultureInfo.InvariantCulture)}";
+            if (_memoryCache.TryGetValue(key, out IReadOnlyList<string>? known) && known is not null)
+            {
+                return known;
+            }
+
+            await EnsureClientConfigAsync().ConfigureAwait(false);
+
+            IReadOnlyList<string> titles;
+            try
+            {
+                titles = isMovie
+                    ? (await _tmDbClient.GetMovieAlternativeTitlesAsync(tmdbId, null, cancellationToken).ConfigureAwait(false))?.Titles?.Select(t => t.Title).OfType<string>().ToArray() ?? []
+                    : (await _tmDbClient.GetTvShowAlternativeTitlesAsync(tmdbId, cancellationToken).ConfigureAwait(false))?.Results?.Select(t => t.Title).OfType<string>().ToArray() ?? [];
+            }
+            catch (HttpRequestException)
+            {
+                // Only used to confirm a match; without them the match is judged by its main titles.
+                return [];
+            }
+
+            Cache(key, titles);
+            return titles;
+        }
+
+        /// <summary>
+        /// Picks the first of the best few search results that is related to the name an item was looked up by,
+        /// judging by its titles and, failing that, by the other titles TMDb knows it by.
+        /// </summary>
+        /// <remarks>
+        /// TMDb answers a search with something even when nothing resembles the name, and taking that answer
+        /// attaches an unrelated title's metadata to the item. No answer leaves the item unidentified instead,
+        /// so it can be fixed by hand.
+        /// </remarks>
+        /// <param name="name">The parsed name of the local item.</param>
+        /// <param name="candidates">The search results, best first, each with its id and titles.</param>
+        /// <param name="isMovie">Whether the results are movies; otherwise they are series.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The id of the related result, or <c>null</c> if none of them is related.</returns>
+        public async Task<int?> FindRelatedAsync(string? name, IReadOnlyList<(int Id, string?[] Titles)> candidates, bool isMovie, CancellationToken cancellationToken)
+        {
+            const int CandidatesToCheck = 3;
+
+            var checkedCount = 0;
+            foreach (var (id, titles) in candidates)
+            {
+                if (TmdbUtils.IsRelatedTitle(name, titles))
+                {
+                    return id;
+                }
+
+                if (++checkedCount >= CandidatesToCheck)
+                {
+                    break;
+                }
+            }
+
+            checkedCount = 0;
+            foreach (var (id, _) in candidates)
+            {
+                var alternatives = await GetAlternativeTitlesAsync(id, isMovie, cancellationToken).ConfigureAwait(false);
+                if (alternatives.Any(title => TmdbUtils.IsRelatedTitle(name, title)))
+                {
+                    return id;
+                }
+
+                if (++checkedCount >= CandidatesToCheck)
+                {
+                    break;
+                }
+            }
+
+            return null;
         }
 
         /// <summary>

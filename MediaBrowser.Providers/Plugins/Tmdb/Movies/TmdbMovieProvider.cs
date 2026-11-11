@@ -169,9 +169,17 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
 
                 var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
 
-                if (match is not null)
+                if (match is not null && searchResults is not null)
                 {
-                    tmdbId = match.Id;
+                    var candidates = searchResults
+                        .OrderBy(r => r.Id == match.Id ? 0 : 1)
+                        .Select(r => (r.Id, new[] { r.Title, r.OriginalTitle }))
+                        .ToArray();
+                    var related = await _tmdbClientManager.FindRelatedAsync(parsedName.Name, candidates, true, cancellationToken).ConfigureAwait(false);
+                    if (related.HasValue)
+                    {
+                        tmdbId = related.Value;
+                    }
                 }
             }
 

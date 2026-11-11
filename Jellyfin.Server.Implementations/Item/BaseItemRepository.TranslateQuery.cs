@@ -1054,6 +1054,31 @@ public sealed partial class BaseItemRepository
                 .Where(e => !filter.ExcludeItemIds.Contains(e.Id));
         }
 
+        // Libraries the user made private and has not unlocked: they and everything in them are gone, even by id.
+        if (filter.PrivateLibraryIds.Length > 0)
+        {
+            var privateIds = filter.PrivateLibraryIds;
+            baseQuery = baseQuery.Where(e => !privateIds.Contains(e.Id)
+                && (!e.TopParentId.HasValue || !privateIds.Contains(e.TopParentId.Value)));
+        }
+
+        // Items the user hid, unless the query asks for those items by id or looks inside one of them.
+        if (filter.HiddenItemIds.Length > 0 && filter.ItemIds.Length == 0)
+        {
+            var hiddenIds = filter.HiddenItemIds;
+            baseQuery = baseQuery.Where(e => !hiddenIds.Contains(e.Id));
+
+            var insideSomething = filter.ParentId != default
+                || filter.AncestorIds.Length > 0
+                || filter.SeriesPresentationUniqueKey is not null
+                || filter.AncestorWithPresentationUniqueKey is not null;
+            if (!insideSomething)
+            {
+                baseQuery = baseQuery.Where(e => (!e.SeriesId.HasValue || !hiddenIds.Contains(e.SeriesId.Value))
+                    && (!e.SeasonId.HasValue || !hiddenIds.Contains(e.SeasonId.Value)));
+            }
+        }
+
         if (filter.ExcludeProviderIds is not null && filter.ExcludeProviderIds.Count > 0)
         {
             baseQuery = baseQuery.WhereExcludeProviderIds(filter.ExcludeProviderIds);

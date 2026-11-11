@@ -26,4 +26,10 @@ public class BackupOptionsDto
     /// Gets or sets a value indicating whether the archive contains the Database contents.
     /// </summary>
     public bool Database { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the archive is made so that the official Jellyfin server can restore it.
+    /// Data that only this fork knows about is left out and the archive is labelled with the upstream version.
+    /// </summary>
+    public bool JellyfinCompatible { get; set; }
 }

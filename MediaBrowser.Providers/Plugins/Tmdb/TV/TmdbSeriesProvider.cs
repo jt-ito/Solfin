@@ -207,9 +207,17 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
 
                 var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
 
-                if (match is not null)
+                if (match is not null && searchResults is not null)
                 {
-                    tmdbId = match.Id.ToString(CultureInfo.InvariantCulture);
+                    var candidates = searchResults
+                        .OrderBy(r => r.Id == match.Id ? 0 : 1)
+                        .Select(r => (r.Id, new[] { r.Name, r.OriginalName }))
+                        .ToArray();
+                    var related = await _tmdbClientManager.FindRelatedAsync(parsedName.Name, candidates, false, cancellationToken).ConfigureAwait(false);
+                    if (related.HasValue)
+                    {
+                        tmdbId = related.Value.ToString(CultureInfo.InvariantCulture);
+                    }
                 }
             }
 

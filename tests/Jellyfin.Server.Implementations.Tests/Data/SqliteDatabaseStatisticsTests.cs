@@ -27,6 +27,27 @@ public sealed class SqliteDatabaseStatisticsTests : SqliteDbTestFixture
         };
     }
 
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(100_000, 0, false)]
+    [InlineData(100_000, 5_000, false)] // 5 % free: not worth stopping every writer for
+    [InlineData(100_000, 10_000, true)]
+    [InlineData(1_000, 900, false)] // mostly free, but only a few MB
+    [InlineData(20_000, 5_000, true)]
+    public void ShouldVacuum_NeedsAMeaningfulShareOfFreeSpace(long pageCount, long freePages, bool expected)
+        => Assert.Equal(expected, SqliteDatabaseProvider.ShouldVacuum(pageCount, freePages));
+
+    [Fact]
+    public async Task RunScheduledOptimisation_FreshDatabase_SkipsTheVacuum()
+    {
+        SeedEpisodes(3);
+
+        // Nothing to reclaim, so no rebuild; the run still completes and records statistics.
+        await _provider.RunScheduledOptimisation(CancellationToken.None);
+
+        Assert.Equal(CountItems(), ReadAnalyzedItemCount());
+    }
+
     [Fact]
     public async Task RunScheduledOptimisation_EmptyLibrary_RecordsNoStatistics()
     {

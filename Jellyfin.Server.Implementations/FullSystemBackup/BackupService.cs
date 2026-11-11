@@ -9,6 +9,8 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.StorageHelpers;
 using Jellyfin.Server.Implementations.SystemBackupService;
 using MediaBrowser.Controller;
@@ -40,6 +42,11 @@ public class BackupService : IBackupService
         AllowTrailingCommas = true,
         ReferenceHandler = ReferenceHandler.IgnoreCycles,
     };
+
+    /// <summary>
+    /// Settings this fork stores as user preferences that the official server has no meaning for.
+    /// </summary>
+    private static readonly PreferenceKind[] ToridameOnlyPreferences = [PreferenceKind.DisableWatchHistory, PreferenceKind.HiddenContent, PreferenceKind.HiddenContentPin, PreferenceKind.HideActivity, PreferenceKind.Bookmarks, PreferenceKind.PrivateLibraries];
 
     private readonly Version _backupEngineVersion = new Version(0, 2, 0);
 
@@ -279,7 +286,7 @@ public class BackupService : IBackupService
         var manifest = new BackupManifest()
         {
             DateCreated = DateTime.UtcNow,
-            ServerVersion = _applicationHost.ApplicationVersion,
+            ServerVersion = backupOptions.JellyfinCompatible ? GetUpstreamVersion(_applicationHost.ApplicationVersion) : _applicationHost.ApplicationVersion,
             DatabaseTables = null!,
             BackupEngineVersion = _backupEngineVersion,
             Options = Map(backupOptions)
@@ -381,6 +388,11 @@ public class BackupService : IBackupService
                                             }
 
                                             var item = enumerator.Current;
+                                            if (backupOptions.JellyfinCompatible && item is Preference preference && ToridameOnlyPreferences.Contains(preference.Kind))
+                                            {
+                                                continue;
+                                            }
+
                                             entities++;
                                             try
                                             {
@@ -564,6 +576,15 @@ public class BackupService : IBackupService
             }
         }
     }
+
+    /// <summary>
+    /// The version an official server must see on an archive for it to accept it. The official server refuses
+    /// archives from a newer version than itself, and this fork's database is the same as the upstream release
+    /// it is based on once <see cref="ToridameOnlyPreferences"/> are left out, so the base release is stated.
+    /// </summary>
+    /// <param name="version">The version of this server.</param>
+    /// <returns>The first release of the upstream version this fork is based on.</returns>
+    private static Version GetUpstreamVersion(Version version) => new Version(version.Major, version.Minor, 0, 0);
 
     private static BackupManifestDto Map(BackupManifest manifest, string path)
     {

@@ -60,6 +60,16 @@ namespace Jellyfin.Server.Extensions
         }
 
         /// <summary>
+        /// Keeps everyone but administrators out while maintenance mode locks users out.
+        /// </summary>
+        /// <param name="appBuilder">The application builder.</param>
+        /// <returns>The updated application builder.</returns>
+        public static IApplicationBuilder UseMaintenanceLockout(this IApplicationBuilder appBuilder)
+        {
+            return appBuilder.UseMiddleware<MaintenanceLockoutMiddleware>();
+        }
+
+        /// <summary>
         /// Adds IP based access validation to the application pipeline.
         /// </summary>
         /// <param name="appBuilder">The application builder.</param>

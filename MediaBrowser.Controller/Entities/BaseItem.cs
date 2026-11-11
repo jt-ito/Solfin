@@ -2069,6 +2069,11 @@ namespace MediaBrowser.Controller.Entities
         {
             ArgumentNullException.ThrowIfNull(user);
 
+            if (PrivateLibraryAccess.IsInLockedLibrary(user, this))
+            {
+                return false;
+            }
+
             return IsParentalAllowed(user, skipAllowedTagsCheck);
         }
 

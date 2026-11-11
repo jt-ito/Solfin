@@ -9,6 +9,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 
@@ -33,6 +34,8 @@ namespace MediaBrowser.Controller.Entities
             ExcludeInheritedTags = [];
             IncludeInheritedTags = [];
             ExcludeItemIds = [];
+            HiddenItemIds = [];
+            PrivateLibraryIds = [];
             ExcludeItemTypes = [];
             ExcludeTags = [];
             GenreIds = [];
@@ -246,6 +249,17 @@ namespace MediaBrowser.Controller.Entities
         public ExtraType[] ExtraTypes { get; set; }
 
         public Guid[] ExcludeItemIds { get; set; }
+
+        /// <summary>
+        /// Gets or sets the ids of items the user has chosen to hide from lists. Hiding a show or a season also hides
+        /// its episodes from lists that are not inside it.
+        /// </summary>
+        public Guid[] HiddenItemIds { get; set; }
+
+        /// <summary>
+        /// Gets or sets the libraries the user made private and has not unlocked. They and everything in them are left out.
+        /// </summary>
+        public Guid[] PrivateLibraryIds { get; set; }
 
         public Guid? AdjacentTo { get; set; }
 
@@ -544,6 +558,9 @@ namespace MediaBrowser.Controller.Entities
                 .Where(tag => !string.IsNullOrWhiteSpace(tag))
                 .Select(tag => tag.RemoveDiacritics().ToLowerInvariant())
                 .ToArray();
+
+            HiddenItemIds = user.GetPreferenceValues<Guid>(PreferenceKind.HiddenContent);
+            PrivateLibraryIds = PrivateLibraryAccess.GetLockedLibraryIds(user);
 
             UserHasContentRestrictions = user.HasContentRestrictions();
             User = user;
