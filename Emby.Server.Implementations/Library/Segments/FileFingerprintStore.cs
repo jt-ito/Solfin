@@ -79,8 +79,8 @@ internal sealed class FileFingerprintStore : IFingerprintStore
 
     private string FileOf(EpisodeFile episode, bool atStart)
     {
-        // The duration is in the name as well: the window that was read depends on it
-        var name = FormattableString.Invariant($"{episode.Id:N}-{(atStart ? "s" : "e")}-{(long)episode.DurationSeconds}-{new string(episode.Version.Where(char.IsLetterOrDigit).ToArray())}.fp");
+        // The duration is in the name as well: the window that was read depends on it ("s2": the longer window at the start)
+        var name = FormattableString.Invariant($"{episode.Id:N}-{(atStart ? "s2" : "e")}-{(long)episode.DurationSeconds}-{new string(episode.Version.Where(char.IsLetterOrDigit).ToArray())}.fp");
         return Path.Join(_folder, name);
     }
 }

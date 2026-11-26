@@ -107,6 +107,51 @@ public class SeasonAnalyzerTests
     }
 
     [Fact]
+    public async Task AnalyzeAsync_IntroAfterALongColdOpen_IsFound()
+    {
+        // The intro starts at about 6 minutes of a 15 minute episode, which is beyond the first 35 percent
+        var episodes = Season(e =>
+        {
+            var start = 340 + (e.Seed * 10);
+            e.Audio.RemoveAll(r => r.Seed == IntroAudio);
+            e.Pictures.RemoveAll(r => r.Seed == IntroPictures);
+            e.Audio.Add(new Region(start, start + 60, IntroAudio));
+            e.Pictures.Add(new Region(start, start + 60, IntroPictures));
+        });
+
+        var found = await AnalyzeAsync(episodes);
+
+        foreach (var episode in episodes)
+        {
+            Assert.InRange(Single(found, episode, MediaSegmentType.Intro).StartSeconds, 340 + (episode.Seed * 10) - 1.5, 340 + (episode.Seed * 10) + 1.5);
+        }
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_IntroChangesPartWayThroughTheSeason_BothAreFound()
+    {
+        // The last two episodes have another intro, which only one other episode shares
+        var episodes = Season(e =>
+        {
+            if (e.Seed >= 4)
+            {
+                var start = _introStarts[e.Seed - 1];
+                e.Audio.RemoveAll(r => r.Seed == IntroAudio);
+                e.Pictures.RemoveAll(r => r.Seed == IntroPictures);
+                e.Audio.Add(new Region(start, start + 60, IntroAudio + 100));
+                e.Pictures.Add(new Region(start, start + 60, IntroPictures + 100));
+            }
+        });
+
+        var found = await AnalyzeAsync(episodes);
+
+        foreach (var episode in episodes)
+        {
+            Assert.InRange(Single(found, episode, MediaSegmentType.Intro).StartSeconds, _introStarts[episode.Seed - 1] - 1.5, _introStarts[episode.Seed - 1] + 1.5);
+        }
+    }
+
+    [Fact]
     public async Task AnalyzeAsync_NothingInCommon_FindsNothing()
     {
         var episodes = Season(e =>

@@ -275,7 +275,8 @@ public class MediaSegmentManager : IMediaSegmentManager
             EndTicks = segment.EndTicks,
             ItemId = segment.ItemId,
             StartTicks = segment.StartTicks,
-            Type = segment.Type
+            Type = segment.Type,
+            Detected = segment.SegmentProviderId == GetProviderId(SegmentDetectionInfo.ProviderName)
         };
     }
 
@@ -317,7 +318,7 @@ public class MediaSegmentManager : IMediaSegmentManager
             .Select(p => (p.Name, GetProviderId(p.Name)));
     }
 
-    private string GetProviderId(string name)
+    private static string GetProviderId(string name)
         => name.ToLowerInvariant()
             .GetMD5()
             .ToString("N", CultureInfo.InvariantCulture);

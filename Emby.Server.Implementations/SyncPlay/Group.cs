@@ -110,7 +110,7 @@ namespace Emby.Server.Implementations.SyncPlay
         /// usable measurement for synchronisation.
         /// </remarks>
         /// <value>The maximum ping.</value>
-        public long MaxPing { get; } = 10000;
+        public long MaxPing { get; } = 2000;
 
         /// <summary>
         /// Gets the maximum time offset error accepted for dates reported by clients, in milliseconds.

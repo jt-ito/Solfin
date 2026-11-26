@@ -128,12 +128,13 @@ internal static class SegmentMatcher
     /// </summary>
     /// <param name="runs">What the episode shares with each of the others, in hashes of the episode.</param>
     /// <param name="partners">How many other episodes it was compared with.</param>
+    /// <param name="lenient">Whether a stretch one other episode shares is enough (a change of intro leaves only a few episodes with the same one).</param>
     /// <returns>The stretches with the runs that agree on them, the most agreed on first.</returns>
-    public static IReadOnlyList<Agreement> ChooseAgreements(IReadOnlyList<PartnerRun> runs, int partners)
+    public static IReadOnlyList<Agreement> ChooseAgreements(IReadOnlyList<PartnerRun> runs, int partners, bool lenient = false)
     {
         ArgumentNullException.ThrowIfNull(runs);
 
-        var needed = Math.Max(1, (partners + 1) / 2);
+        var needed = lenient ? 1 : Math.Max(1, (partners + 1) / 2);
         var agreements = new List<Agreement>();
         foreach (var candidate in runs)
         {

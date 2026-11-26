@@ -19,12 +19,15 @@ namespace Emby.Server.Implementations.Library.Segments;
 /// </remarks>
 internal sealed class SeasonAnalyzer
 {
+    // An intro can follow a long cold open (some episodes have it ten minutes in), so more of the start is read than of the end
+    private const double MaxStartWindowSeconds = 780;
+    private const double StartWindowShare = 0.55;
     private const double MaxWindowSeconds = 600;
     private const double MaxWindowShare = 0.35;
     private const double VideoPadSeconds = 3;
-    private const int MaxOffsetHashes = 2400;
+    private const int MaxOffsetHashes = 7500;
     private const int MaxPartnersEachSide = 3;
-    private const int MaxVideoChecks = 3;
+    private const int MaxVideoChecks = 5;
 
     private static readonly SegmentRules _intro = new(MediaSegmentType.Intro, 15, 150);
     private static readonly SegmentRules _outro = new(MediaSegmentType.Outro, 20, 300);
@@ -106,9 +109,11 @@ internal sealed class SeasonAnalyzer
         return FormattableString.Invariant($"{(int)span.TotalMinutes}:{span.Seconds:00}.{span.Milliseconds / 100}");
     }
 
-    private static double WindowLength(EpisodeFile episode) => Math.Min(MaxWindowSeconds, episode.DurationSeconds * MaxWindowShare);
+    private static double WindowLength(EpisodeFile episode, bool atStart) => atStart
+        ? Math.Min(MaxStartWindowSeconds, episode.DurationSeconds * StartWindowShare)
+        : Math.Min(MaxWindowSeconds, episode.DurationSeconds * MaxWindowShare);
 
-    private static double WindowStart(EpisodeFile episode, bool atStart) => atStart ? 0 : episode.DurationSeconds - WindowLength(episode);
+    private static double WindowStart(EpisodeFile episode, bool atStart) => atStart ? 0 : episode.DurationSeconds - WindowLength(episode, atStart);
 
     // The others an episode is compared with: all of them in a small season, else the ones around it
     private static List<int> PartnersOf(int index, int count)
@@ -138,7 +143,7 @@ internal sealed class SeasonAnalyzer
                 var cached = print is not null;
                 if (print is null)
                 {
-                    var samples = await _reader.ReadAudioAsync(episode.Path, WindowStart(episode, atStart), WindowLength(episode), cancellationToken).ConfigureAwait(false);
+                    var samples = await _reader.ReadAudioAsync(episode.Path, WindowStart(episode, atStart), WindowLength(episode, atStart), cancellationToken).ConfigureAwait(false);
                     print = AudioFingerprint.Create(samples);
                     if (print.Hashes.Length > 0)
                     {
@@ -148,7 +153,7 @@ internal sealed class SeasonAnalyzer
 
                 prints[index] = print;
                 var loud = print.Valid.Count(v => v);
-                _trace(FormattableString.Invariant($"{Label(episode)} {(atStart ? "start" : "end")} {Clock(WindowStart(episode, atStart))}-{Clock(WindowStart(episode, atStart) + WindowLength(episode))}: {print.Hashes.Length} hashes, {loud} with sound{(cached ? ", from earlier" : string.Empty)}{(print.Hashes.Length == 0 ? "  <-- NO AUDIO WAS READ" : string.Empty)}"));
+                _trace(FormattableString.Invariant($"{Label(episode)} {(atStart ? "start" : "end")} {Clock(WindowStart(episode, atStart))}-{Clock(WindowStart(episode, atStart) + WindowLength(episode, atStart))}: {print.Hashes.Length} hashes, {loud} with sound{(cached ? ", from earlier" : string.Empty)}{(print.Hashes.Length == 0 ? "  <-- NO AUDIO WAS READ" : string.Empty)}"));
             }
             finally
             {
@@ -195,27 +200,37 @@ internal sealed class SeasonAnalyzer
 
             // The most agreed on first; one that is not the same scene in the other episodes (a song that comes back,
             // credits music over the story) does not stop the next one from being found
-            var agreements = SegmentMatcher.ChooseAgreements(runs, partners.Count);
-            _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: compared with {partners.Count} episodes, {runs.Count} shared stretches, {agreements.Count} that most agree on"));
-            foreach (var agreement in agreements)
+            // Without a majority (the intro changed part way through a season) a stretch only one other episode shares counts too,
+            // but then the pictures have to confirm it
+            foreach (var lenient in new[] { false, true })
             {
-                var start = WindowStart(episodes[i], atStart) + (agreement.Start * AudioFingerprint.SecondsPerHash);
-                var end = WindowStart(episodes[i], atStart) + (agreement.End * AudioFingerprint.SecondsPerHash);
-
-                _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: candidate {Clock(start)}-{Clock(end)} by sound, shared with {agreement.Supporters.Count} of {partners.Count}"));
-                var verified = await VerifyWithPicturesAsync(episodes, i, atStart, agreement, (start, end), rules, cancellationToken).ConfigureAwait(false);
-                if (verified is null)
+                var agreements = SegmentMatcher.ChooseAgreements(runs, partners.Count, lenient);
+                _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: compared with {partners.Count} episodes, {runs.Count} shared stretches, {agreements.Count} that {(lenient ? "any other shares (second look)" : "most agree on")}"));
+                foreach (var agreement in agreements)
                 {
-                    _trace("    rejected: the pictures are not the same in the other episodes");
-                    _logger.LogDebug("The {Type} found in {Path} is not the same scene in the other episodes, so it is left out", rules.Type, episodes[i].Path);
-                    continue;
+                    var start = WindowStart(episodes[i], atStart) + (agreement.Start * AudioFingerprint.SecondsPerHash);
+                    var end = WindowStart(episodes[i], atStart) + (agreement.End * AudioFingerprint.SecondsPerHash);
+
+                    _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: candidate {Clock(start)}-{Clock(end)} by sound, shared with {agreement.Supporters.Count} of {partners.Count}"));
+                    var verified = await VerifyWithPicturesAsync(episodes, i, atStart, agreement, (start, end), rules, lenient, cancellationToken).ConfigureAwait(false);
+                    if (verified is null)
+                    {
+                        _trace("    rejected: the pictures are not the same in the other episodes");
+                        _logger.LogDebug("The {Type} found in {Path} is not the same scene in the other episodes, so it is left out", rules.Type, episodes[i].Path);
+                        continue;
+                    }
+
+                    var segment = Finish(episodes[i], rules, verified.Value.Start, verified.Value.End);
+                    if (segment is not null)
+                    {
+                        result[i] = segment;
+                        _trace(FormattableString.Invariant($"    ACCEPTED {rules.Type} {Clock(segment.StartSeconds)}-{Clock(segment.EndSeconds)}"));
+                        break;
+                    }
                 }
 
-                var segment = Finish(episodes[i], rules, verified.Value.Start, verified.Value.End);
-                if (segment is not null)
+                if (result[i] is not null)
                 {
-                    result[i] = segment;
-                    _trace(FormattableString.Invariant($"    ACCEPTED {rules.Type} {Clock(segment.StartSeconds)}-{Clock(segment.EndSeconds)}"));
                     break;
                 }
             }
@@ -238,6 +253,7 @@ internal sealed class SeasonAnalyzer
         SegmentMatcher.Agreement agreement,
         (double Start, double End) audio,
         SegmentRules rules,
+        bool picturesRequired,
         CancellationToken cancellationToken)
     {
         var episode = episodes[index];
@@ -310,7 +326,7 @@ internal sealed class SeasonAnalyzer
         }
 
         // Without any pictures to look at the sound alone has to do
-        return checkedAny ? best : audio;
+        return checkedAny ? best : (picturesRequired ? null : audio);
     }
 
     private DetectedSegment? Finish(EpisodeFile episode, SegmentRules rules, double start, double end)

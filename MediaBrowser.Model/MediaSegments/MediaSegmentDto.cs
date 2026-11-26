@@ -34,4 +34,9 @@ public class MediaSegmentDto
     /// Gets or sets the end of the segment.
     /// </summary>
     public long EndTicks { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the segment was found by the intro and credits detection (not from chapters or another provider).
+    /// </summary>
+    public bool Detected { get; set; }
 }

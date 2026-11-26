@@ -52,7 +52,25 @@ public class CustomizationController : BaseJellyfinApiController
         return new CustomizationDto
         {
             MenuLinks = CustomizationHelper.ParseMenuLinks(config.CustomMenuLinks),
-            PauseScreenEnabled = config.PauseScreenEnabled
+            PauseScreenEnabled = config.PauseScreenEnabled,
+            Features = new Dictionary<string, bool>
+            {
+                ["accountSwitcher"] = config.AccountSwitcherEnabled,
+                ["catchUp"] = config.CatchUpEnabled,
+                ["randomButton"] = config.RandomButtonEnabled,
+                ["bookmarks"] = config.BookmarksEnabled,
+                ["hiddenContent"] = config.HiddenContentEnabled,
+                ["privateLibraries"] = config.PrivateLibrariesEnabled,
+                ["posterBadges"] = config.PosterBadgesEnabled,
+                ["linkBadges"] = config.LinkBadgesEnabled,
+                ["detectedSegmentTag"] = config.DetectedSegmentTagEnabled,
+                ["activityFeed"] = config.ActivityFeedEnabled,
+                ["externalRatings"] = config.ExternalRatingsEnabled,
+                ["elsewhere"] = config.ElsewhereEnabled,
+                ["tmdbReviews"] = config.TmdbReviewsEnabled,
+                ["seerr"] = config.SeerrEnabled,
+                ["arr"] = config.ArrEnabled
+            }
         };
     }
 

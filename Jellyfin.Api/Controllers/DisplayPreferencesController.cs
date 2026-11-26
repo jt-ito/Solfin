@@ -23,6 +23,8 @@ namespace Jellyfin.Api.Controllers;
 [Tags("DisplayPreference")]
 public class DisplayPreferencesController : BaseJellyfinApiController
 {
+    private const string CustomHomeSectionPrefix = "toridameHomeSection";
+
     private readonly IDisplayPreferencesManager _displayPreferencesManager;
     private readonly ILogger<DisplayPreferencesController> _logger;
 
@@ -95,6 +97,17 @@ public class DisplayPreferencesController : BaseJellyfinApiController
         foreach (var (key, value) in customDisplayPreferences)
         {
             dto.CustomPrefs.TryAdd(key, value);
+        }
+
+        // The rows only some apps have win over the enum value that stands in for them
+        foreach (var key in dto.CustomPrefs.Keys.Where(key => key.StartsWith(CustomHomeSectionPrefix, StringComparison.Ordinal)).ToList())
+        {
+            if (!string.IsNullOrEmpty(dto.CustomPrefs[key]))
+            {
+                dto.CustomPrefs[string.Concat("homesection", key.AsSpan(CustomHomeSectionPrefix.Length))] = dto.CustomPrefs[key];
+            }
+
+            dto.CustomPrefs.Remove(key);
         }
 
         return dto;
@@ -178,10 +191,17 @@ public class DisplayPreferencesController : BaseJellyfinApiController
 
         existingDisplayPreferences.HomeSections.Clear();
 
-        foreach (var key in displayPreferences.CustomPrefs.Keys.Where(key => key.StartsWith("homesection", StringComparison.OrdinalIgnoreCase)))
+        foreach (var key in displayPreferences.CustomPrefs.Keys.Where(key => key.StartsWith("homesection", StringComparison.OrdinalIgnoreCase)).ToList())
         {
             var order = int.Parse(key.AsSpan().Slice("homesection".Length), CultureInfo.InvariantCulture);
-            if (!Enum.TryParse<HomeSectionType>(displayPreferences.CustomPrefs[key], true, out var type))
+            var value = displayPreferences.CustomPrefs[key];
+
+            // Rows that only some apps have (such as the favorites row of the Android TV app) are not in the enum. The value is
+            // kept as it came, beside the enum value that stands in for it for the other apps.
+            var custom = !string.IsNullOrEmpty(value) && !Enum.TryParse<HomeSectionType>(value, true, out _);
+            displayPreferences.CustomPrefs[CustomHomeSectionPrefix + order] = custom ? value : string.Empty;
+
+            if (!Enum.TryParse<HomeSectionType>(value, true, out var type))
             {
                 type = order < 8 ? defaults[order] : HomeSectionType.None;
             }

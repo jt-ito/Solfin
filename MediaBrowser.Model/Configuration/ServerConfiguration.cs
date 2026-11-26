@@ -341,6 +341,56 @@ public class ServerConfiguration : BaseApplicationConfiguration
     /// </summary>
     public string SearchAliases { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets the preset the Toridame features started from: "toridame" or "jellyfin". Only used to tell whether the features were changed since.
+    /// </summary>
+    public string FeaturePreset { get; set; } = "toridame";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the account switcher is offered.
+    /// </summary>
+    public bool AccountSwitcherEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the catch-up page is offered.
+    /// </summary>
+    public bool CatchUpEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the random title button is offered.
+    /// </summary>
+    public bool RandomButtonEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether bookmarks in videos are offered.
+    /// </summary>
+    public bool BookmarksEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether users can hide titles.
+    /// </summary>
+    public bool HiddenContentEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether users can lock libraries away.
+    /// </summary>
+    public bool PrivateLibrariesEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether posters show badges for the picture size, age rating and score.
+    /// </summary>
+    public bool PosterBadgesEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether links to other sites on a title page are drawn as badges.
+    /// </summary>
+    public bool LinkBadgesEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the skip button says when a segment was found by the detection.
+    /// </summary>
+    public bool DetectedSegmentTagEnabled { get; set; } = true;
+
     public string[] CodecsUsed { get; set; } = Array.Empty<string>();
 
     public RepositoryInfo[] PluginRepositories { get; set; } = Array.Empty<RepositoryInfo>();

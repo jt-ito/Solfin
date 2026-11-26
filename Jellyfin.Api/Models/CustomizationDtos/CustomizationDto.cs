@@ -16,4 +16,9 @@ public class CustomizationDto
     /// Gets or sets a value indicating whether a paused video shows the title and synopsis.
     /// </summary>
     public bool PauseScreenEnabled { get; set; }
+
+    /// <summary>
+    /// Gets or sets which Toridame features are switched on, by name.
+    /// </summary>
+    public IReadOnlyDictionary<string, bool> Features { get; set; } = new Dictionary<string, bool>();
 }
