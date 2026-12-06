@@ -1,6 +1,6 @@
 # Solfin
 
-A personal fork of the [Jellyfin](https://github.com/jellyfin/jellyfin) media server, based on **Jellyfin 12.4**. It adds a handful of performance and quality-of-life changes. It is not affiliated with or endorsed by the Jellyfin project.
+A personal fork of the [Jellyfin](https://github.com/jellyfin/jellyfin) media server, based on **Jellyfin 12.4**. It adds performance and quality-of-life changes, plus a set of optional features that an administrator can switch on or off. It is not affiliated with or endorsed by the Jellyfin project.
 
 The web client lives in a separate repository: [Solfin-web](https://github.com/jt-ito/Solfin-web). Both are meant to be used together.
 
@@ -19,10 +19,28 @@ The web client lives in a separate repository: [Solfin-web](https://github.com/j
 - A per-user setting to **not save watch history**: playback start, progress and finish are not recorded, so nothing reaches Continue Watching, Next Up or played status.
 - `DELETE UserItems/WatchHistory` clears a user's history, either only resume points (`continueWatchingOnly=true`) or everything. Favorites and ratings are kept. Users can clear their own; administrators can clear anyone's.
 
+**Features page** (Dashboard → Features)
+- One switch per Solfin feature: account switcher, Catch Up, random title, poster badges, activity feed, bookmarks, detected-segment tag, hidden content, private libraries, link badges, external ratings, where to watch, TMDb reviews, Seerr and downloads (Sonarr/Radarr).
+- Three presets: **Jellyfin** (everything off, like stock), **Solfin** (everything on) and **Auto-detect**, which turns on what the server is set up for. Adjust any single feature after picking one. The clients read these settings, so a switched-off feature disappears for everyone.
+
+**Intro and credits detection**
+- Finds intros and credits automatically and offers them as media segments, so the skip buttons work without a plugin. A report and a re-analyse action are available for troubleshooting.
+
+**For your users** (each can be switched off on the Features page)
+- Hidden content (with an optional PIN) and private libraries, kept per user.
+- A household activity feed, per-user bookmarks, Catch Up, and a random-title button.
+- Seerr search results so users can request titles, and Sonarr/Radarr links and a downloads page for administrators.
+- External ratings (MDBList), where to watch and reviews (TMDb), and search aliases.
+- Extra menu links and a pause screen for everyone on the server (Dashboard → General).
+
+**Maintenance mode**
+- Put the server in maintenance with a message, an end time or a schedule, optionally locking out non-administrators.
+
 **Playback reliability**
 - Fixes for resuming after a long pause and for seeking, including recovery from a stalled transcode.
 
-**Stability**
+**Performance and stability**
+- Limits for parallel library-scan work and parallel image encoding (Dashboard → General → Performance).
 - A startup fix for a dependency cycle between the transcode manager and the trickplay and chapter managers.
 
 ## Downloads
@@ -68,4 +86,4 @@ The history starts from an unmodified Jellyfin 12.4 snapshot, followed by this f
 
 GPL-2.0, as for Jellyfin. See [LICENSE](LICENSE). Jellyfin is a trademark of its respective owners.
 
-The icon is modified from the [Jellyfin](https://jellyfin.org) icon (center shape replaced with a setting sun, colors changed) and is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The Solfin name and icon are not Jellyfin's. The icon is modified from the [Jellyfin](https://jellyfin.org) icon (center shape replaced with a setting sun, colors changed) and is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
