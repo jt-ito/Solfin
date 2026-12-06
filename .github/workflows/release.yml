@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: jt-ito/Toridame-web
+          repository: jt-ito/Solfin-web
           ref: ${{ env.TAG }}
       - uses: actions/setup-node@v4
         with:

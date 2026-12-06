@@ -2,7 +2,7 @@
 
 A personal fork of the [Jellyfin](https://github.com/jellyfin/jellyfin) media server, based on **Jellyfin 12.4**. It adds a handful of performance and quality-of-life changes. It is not affiliated with or endorsed by the Jellyfin project.
 
-The web client lives in a separate repository: [Toridame-web](https://github.com/jt-ito/Toridame-web). Both are meant to be used together.
+The web client lives in a separate repository: [Solfin-web](https://github.com/jt-ito/Solfin-web). Both are meant to be used together.
 
 ## What's different from stock Jellyfin 12.4
 
@@ -27,7 +27,7 @@ The web client lives in a separate repository: [Toridame-web](https://github.com
 
 ## Downloads
 
-Each [release](https://github.com/jt-ito/Toridame/releases) has builds with the web client and Jellyfin's ffmpeg included:
+Each [release](https://github.com/jt-ito/Solfin/releases) has builds with the web client and Jellyfin's ffmpeg included:
 
 | | Installer | Portable |
 |---|---|---|
@@ -52,7 +52,7 @@ Self-contained Linux build:
 dotnet publish Jellyfin.Server/Jellyfin.Server.csproj -c Release -r linux-x64 --self-contained -o publish
 ```
 
-The server needs the built web client next to it. Build [Toridame-web](https://github.com/jt-ito/Toridame-web) and point the server at its `dist` folder with `--webdir`, or place it in a `jellyfin-web` folder beside the `jellyfin` executable.
+The server needs the built web client next to it. Build [Solfin-web](https://github.com/jt-ito/Solfin-web) and point the server at its `dist` folder with `--webdir`, or place it in a `jellyfin-web` folder beside the `jellyfin` executable.
 
 ## Running
 

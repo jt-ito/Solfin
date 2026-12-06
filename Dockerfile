@@ -2,7 +2,7 @@
 # passed in as a named build context:
 #   docker buildx build --build-context web=../jellyfin-web-12.4 -t jteaito/toridame:dev .
 # or straight from GitHub (private repo needs a token):
-#   docker buildx build --build-context web=https://github.com/jt-ito/Toridame-web.git#main -t jteaito/toridame:dev .
+#   docker buildx build --build-context web=https://github.com/jt-ito/Solfin-web.git#main -t jteaito/toridame:dev .
 
 FROM node:24-slim AS webbuild
 WORKDIR /src

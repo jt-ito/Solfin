@@ -46,7 +46,7 @@ Priority: optional
 Architecture: $arch
 Depends: libfontconfig1, libfreetype6, libssl3 | libssl1.1, libicu74 | libicu72 | libicu70 | libicu-dev, adduser
 Maintainer: jt-ito <jtbjr07@gmail.com>
-Homepage: https://github.com/jt-ito/Toridame
+Homepage: https://github.com/jt-ito/Solfin
 Description: Toridame media server
  A personal fork of the Jellyfin media server, with its web client and
  Jellyfin's ffmpeg build. Runs as the toridame service on port 8096.
