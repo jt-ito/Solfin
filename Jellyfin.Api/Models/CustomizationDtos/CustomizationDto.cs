@@ -18,7 +18,7 @@ public class CustomizationDto
     public bool PauseScreenEnabled { get; set; }
 
     /// <summary>
-    /// Gets or sets which Toridame features are switched on, by name.
+    /// Gets or sets which Solfin features are switched on, by name.
     /// </summary>
     public IReadOnlyDictionary<string, bool> Features { get; set; } = new Dictionary<string, bool>();
 }

@@ -70,7 +70,7 @@ jobs:
 
       - name: macOS installer (.dmg)
         if: matrix.kind == 'mac'
-        run: bash deployment/toridame/installer-mac.sh "${{ matrix.rid }}" "$VERSION" "$PWD/out" "$PWD/web-dist/assets/toridame/icon-512.png"
+        run: bash deployment/toridame/installer-mac.sh "${{ matrix.rid }}" "$VERSION" "$PWD/out" "$PWD/web-dist/assets/solfin/icon-512.png"
 
       - name: Windows installer (.exe)
         if: matrix.kind == 'win'
@@ -82,7 +82,7 @@ jobs:
             "/DAppVersion=$VERSION" \
             "/DSourceDir=$(cygpath -w "$PWD/out/stage/toridame")" \
             "/DOutDir=$(cygpath -w "$PWD/out/files")" \
-            "/DIconFile=$(cygpath -w "$PWD/web-dist/assets/toridame/favicon.ico")" \
+            "/DIconFile=$(cygpath -w "$PWD/web-dist/assets/solfin/favicon.ico")" \
             deployment/toridame/toridame.iss
 
       - uses: actions/upload-artifact@v4
@@ -106,5 +106,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Toridame ${TAG#v}" --notes "Toridame ${TAG#v}"
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Solfin ${TAG#v}" --notes "Solfin ${TAG#v}"
           gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber

@@ -1,4 +1,4 @@
-# Builds Toridame (server + web client) into one image. The web client lives in a separate repo, so it is
+# Builds Solfin (server + web client) into one image. The web client lives in a separate repo, so it is
 # passed in as a named build context:
 #   docker buildx build --build-context web=../jellyfin-web-12.4 -t jteaito/toridame:dev .
 # or straight from GitHub (private repo needs a token):

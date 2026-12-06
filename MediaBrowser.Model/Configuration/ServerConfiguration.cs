@@ -342,7 +342,7 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public string SearchAliases { get; set; } = string.Empty;
 
     /// <summary>
-    /// Gets or sets the preset the Toridame features started from: "toridame" or "jellyfin". Only used to tell whether the features were changed since.
+    /// Gets or sets the preset the Solfin features started from: "toridame" or "jellyfin". Only used to tell whether the features were changed since.
     /// </summary>
     public string FeaturePreset { get; set; } = "toridame";
 

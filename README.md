@@ -1,4 +1,4 @@
-# Toridame
+# Solfin
 
 A personal fork of the [Jellyfin](https://github.com/jellyfin/jellyfin) media server, based on **Jellyfin 12.4**. It adds a handful of performance and quality-of-life changes. It is not affiliated with or endorsed by the Jellyfin project.
 
@@ -67,3 +67,5 @@ The history starts from an unmodified Jellyfin 12.4 snapshot, followed by this f
 ## License
 
 GPL-2.0, as for Jellyfin. See [LICENSE](LICENSE). Jellyfin is a trademark of its respective owners.
+
+The icon is modified from the [Jellyfin](https://jellyfin.org) icon (center shape replaced with a setting sun, colors changed) and is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
