@@ -21,6 +21,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -46,6 +47,7 @@ public class MediaInfoHelper
     private readonly INetworkManager _networkManager;
     private readonly IDeviceManager _deviceManager;
     private readonly IServerApplicationHost _appHost;
+    private readonly ISessionManager _sessionManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MediaInfoHelper"/> class.
@@ -59,6 +61,7 @@ public class MediaInfoHelper
     /// <param name="networkManager">Instance of the <see cref="INetworkManager"/> interface.</param>
     /// <param name="deviceManager">Instance of the <see cref="IDeviceManager"/> interface.</param>
     /// <param name="appHost">Instance of the <see cref="IServerApplicationHost"/> interface.</param>
+    /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
     public MediaInfoHelper(
         IUserManager userManager,
         ILibraryManager libraryManager,
@@ -68,8 +71,10 @@ public class MediaInfoHelper
         ILogger<MediaInfoHelper> logger,
         INetworkManager networkManager,
         IDeviceManager deviceManager,
-        IServerApplicationHost appHost)
+        IServerApplicationHost appHost,
+        ISessionManager sessionManager)
     {
+        _sessionManager = sessionManager;
         _userManager = userManager;
         _libraryManager = libraryManager;
         _mediaSourceManager = mediaSourceManager;
@@ -257,6 +262,10 @@ public class MediaInfoHelper
         }
 
         options.MaxBitrate = GetMaxBitrate(maxBitrate, user, ipAddress);
+        if (item is Video)
+        {
+            options.MaxBitrate = ShareUpload(options.MaxBitrate, claimsPrincipal, ipAddress);
+        }
 
         if (!options.ForceDirectStream)
         {
@@ -538,6 +547,41 @@ public class MediaInfoHelper
 
         return maxBitrate;
     }
+
+    private int? ShareUpload(int? maxBitrate, ClaimsPrincipal viewer, IPAddress ipAddress)
+    {
+        var settings = _serverConfigurationManager.Configuration.AdaptiveBitrate;
+        if (!settings.Enabled || _networkManager.IsInLocalNetwork(ipAddress))
+        {
+            return maxBitrate;
+        }
+
+        // ponytail: counts what the others have reported they play, so two who start in the same second both get
+        // what was free. Reserving at start would need the plays that never happen to be taken back.
+        var deviceId = viewer.GetDeviceId();
+        var used = _sessionManager.Sessions
+            .Where(session => session.FullNowPlayingItem is Video
+                && !string.Equals(session.DeviceId, deviceId, StringComparison.Ordinal)
+                && IsRemote(session.RemoteEndPoint))
+            .Sum(session => (long)(session.TranscodingInfo?.Bitrate ?? session.FullNowPlayingItem.TotalBitrate ?? 0));
+
+        var limit = UploadShare.Limit(settings, viewer.GetClient(), viewer.GetDevice(), used);
+        if (limit is null)
+        {
+            return maxBitrate;
+        }
+
+        _logger.LogInformation(
+            "Upload share for {Client} on {Device}: {Limit} bps, others use {Used} bps",
+            viewer.GetClient(),
+            viewer.GetDevice(),
+            limit,
+            used);
+        return Math.Min(maxBitrate ?? limit.Value, limit.Value);
+    }
+
+    private bool IsRemote(string? endPoint)
+        => IPAddress.TryParse(endPoint, out var address) && !_networkManager.IsInLocalNetwork(address);
 
     /// <summary>
     /// Rewrites a Live TV media source's <see cref="MediaSourceInfo.Path"/> to the request-appropriate published

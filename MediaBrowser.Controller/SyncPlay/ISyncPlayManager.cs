@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.SyncPlay.Requests;
 using MediaBrowser.Model.SyncPlay;
@@ -62,6 +63,15 @@ namespace MediaBrowser.Controller.SyncPlay
         /// <param name="request">The request.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         void HandleRequest(SessionInfo session, IGroupPlaybackRequest request, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Shows a reaction to everyone in the group of a session, the sender included.
+        /// </summary>
+        /// <param name="session">The session that reacts.</param>
+        /// <param name="emoji">One of <see cref="SyncPlayReaction.Allowed"/>.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns><c>false</c> if the session is in no group.</returns>
+        Task<bool> SendReaction(SessionInfo session, string emoji, CancellationToken cancellationToken);
 
         /// <summary>
         /// Checks whether a user has an active session using SyncPlay.

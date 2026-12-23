@@ -22,4 +22,9 @@ public class DatabaseConfigurationOptions
     /// Defaults to "NoLock".
     /// </summary>
     public DatabaseLockingBehaviorTypes LockingBehavior { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to stay on SQLite instead of moving to the built-in PostgreSQL.
+    /// </summary>
+    public bool KeepSqlite { get; set; }
 }

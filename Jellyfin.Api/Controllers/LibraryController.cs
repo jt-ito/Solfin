@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
@@ -389,10 +389,7 @@ public class LibraryController : BaseJellyfinApiController
             return Unauthorized("Unauthorized access");
         }
 
-        _libraryManager.DeleteItem(
-            item,
-            new DeleteOptions { DeleteFileLocation = true },
-            true);
+        DeleteOrArchive(item);
 
         return NoContent();
     }
@@ -435,13 +432,22 @@ public class LibraryController : BaseJellyfinApiController
                 return Unauthorized("Unauthorized access");
             }
 
-            _libraryManager.DeleteItem(
-                item,
-                new DeleteOptions { DeleteFileLocation = true },
-                true);
+            DeleteOrArchive(item);
         }
 
         return NoContent();
+    }
+
+    // With archiving on, the first delete frees the disk space and keeps the title; the next one removes it.
+    private void DeleteOrArchive(BaseItem item)
+    {
+        if (_serverConfigurationManager.Configuration.ArchiveOnDeleteEnabled
+            && ArchiveStub.TryArchive(item).GetAwaiter().GetResult())
+        {
+            return;
+        }
+
+        _libraryManager.DeleteItem(item, new DeleteOptions { DeleteFileLocation = true }, true);
     }
 
     /// <summary>

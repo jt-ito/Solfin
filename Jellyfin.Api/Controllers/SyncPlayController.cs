@@ -63,6 +63,30 @@ public class SyncPlayController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Show a reaction to everyone in the SyncPlay group.
+    /// </summary>
+    /// <param name="requestData">The reaction.</param>
+    /// <response code="204">Reaction sent.</response>
+    /// <response code="400">Not one of the reactions there are, or not in a group.</response>
+    /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
+    [HttpPost("Reaction")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [Authorize(Policy = Policies.SyncPlayIsInGroup)]
+    public async Task<ActionResult> SyncPlayReact(
+        [FromBody, Required] SyncPlayReactionDto requestData)
+    {
+        if (!SyncPlayReaction.Allowed.Contains(requestData.Emoji))
+        {
+            return BadRequest();
+        }
+
+        var currentSession = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        var sent = await _syncPlayManager.SendReaction(currentSession, requestData.Emoji, CancellationToken.None).ConfigureAwait(false);
+        return sent ? NoContent() : BadRequest();
+    }
+
+    /// <summary>
     /// Join an existing SyncPlay group.
     /// </summary>
     /// <param name="requestData">The group to join.</param>

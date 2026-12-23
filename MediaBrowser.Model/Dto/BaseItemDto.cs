@@ -389,6 +389,11 @@ namespace MediaBrowser.Model.Dto
         public string[] Tags { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether the video was archived to free disk space.
+        /// </summary>
+        public bool? IsArchived { get; set; }
+
+        /// <summary>
         /// Gets or sets the primary image aspect ratio, after image enhancements.
         /// </summary>
         /// <value>The primary image aspect ratio.</value>

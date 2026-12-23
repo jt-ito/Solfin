@@ -93,4 +93,13 @@ public interface IJellyfinDatabaseProvider
     /// <param name="tableNames">The names of the tables to purge or null for all tables to be purged.</param>
     /// <returns>A Task.</returns>
     Task PurgeDatabase(JellyfinDbContext dbContext, IEnumerable<string>? tableNames);
+
+    /// <summary>
+    /// Called after rows were written with their ids already set (an import or a restore), so a provider that keeps
+    /// counters for generated ids can move them past the rows that are there now.
+    /// </summary>
+    /// <param name="dbContext">The Database context.</param>
+    /// <param name="cancellationToken">The token to abort the operation.</param>
+    /// <returns>A Task.</returns>
+    Task AfterBulkImport(JellyfinDbContext dbContext, CancellationToken cancellationToken) => Task.CompletedTask;
 }

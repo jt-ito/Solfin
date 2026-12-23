@@ -4,10 +4,13 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.SyncPlay;
 using MediaBrowser.Controller.SyncPlay.Requests;
+using MediaBrowser.Model.Session;
 using MediaBrowser.Model.SyncPlay;
 using Microsoft.Extensions.Logging;
 
@@ -334,6 +337,43 @@ namespace Emby.Server.Implementations.SyncPlay
             }
 
             return null;
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> SendReaction(SessionInfo session, string emoji, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+
+            if (!_sessionToGroupMap.TryGetValue(session.Id, out var group))
+            {
+                return false;
+            }
+
+            IReadOnlyList<string> members;
+            lock (group)
+            {
+                members = group.GetSessionIds();
+            }
+
+            // A general command, which every client already listens for
+            var command = new GeneralCommand { Name = GeneralCommandType.DisplayMessage, ControllingUserId = session.UserId };
+            command.Arguments["Header"] = SyncPlayReaction.Header;
+            command.Arguments["Text"] = emoji;
+            command.Arguments["Sender"] = session.UserName;
+
+            foreach (var member in members)
+            {
+                try
+                {
+                    await _sessionManager.SendGeneralCommand(null, member, command, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ResourceNotFoundException)
+                {
+                    // Left in the meantime
+                }
+            }
+
+            return true;
         }
 
         /// <inheritdoc />

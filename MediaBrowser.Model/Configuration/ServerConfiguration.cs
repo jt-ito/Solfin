@@ -1,4 +1,4 @@
-#pragma warning disable CS1591
+﻿#pragma warning disable CS1591
 #pragma warning disable CA1819
 
 using System;
@@ -202,6 +202,11 @@ public class ServerConfiguration : BaseApplicationConfiguration
 
     public int RemoteClientBitrateLimit { get; set; }
 
+    /// <summary>
+    /// Gets or sets how the upload is shared between remote viewers.
+    /// </summary>
+    public AdaptiveBitrateOptions AdaptiveBitrate { get; set; } = new();
+
     public bool EnableFolderView { get; set; } = false;
 
     public bool EnableGroupingMoviesIntoCollections { get; set; } = false;
@@ -269,6 +274,12 @@ public class ServerConfiguration : BaseApplicationConfiguration
     /// Gets or sets a value indicating whether users can see what the others recently watched.
     /// </summary>
     public bool ActivityFeedEnabled { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether deleting a movie or episode archives it: the file is swapped for a
+    /// tiny placeholder and the title stays. Off until an administrator switches it on.
+    /// </summary>
+    public bool ArchiveOnDeleteEnabled { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether users can search for and request media through Seerr (Jellyseerr or Overseerr).

@@ -69,7 +69,8 @@ public class CustomizationController : BaseJellyfinApiController
                 ["elsewhere"] = config.ElsewhereEnabled,
                 ["tmdbReviews"] = config.TmdbReviewsEnabled,
                 ["seerr"] = config.SeerrEnabled,
-                ["arr"] = config.ArrEnabled
+                ["arr"] = config.ArrEnabled,
+                ["archiveOnDelete"] = config.ArchiveOnDeleteEnabled
             }
         };
     }

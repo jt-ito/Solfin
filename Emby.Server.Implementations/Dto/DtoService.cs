@@ -1110,6 +1110,9 @@ namespace Emby.Server.Implementations.Dto
         /// <param name="alternateVersionItemIds">Optional pre-fetched set of item IDs that own alternate versions, shared across a batch of items.</param>
         private void AttachBasicFields(BaseItemDto dto, BaseItem item, BaseItem? owner, DtoOptions options, IReadOnlyDictionary<string, MusicArtist[]>? artistsBatch = null, User? user = null, IReadOnlySet<Guid>? alternateVersionItemIds = null)
         {
+            // Always sent, unlike the tags, so that cards can mark archived titles.
+            dto.IsArchived = item.Tags.Contains(ArchiveStub.Tag) ? true : null;
+
             if (options.ContainsField(ItemFields.DateCreated))
             {
                 dto.DateCreated = item.DateCreated;

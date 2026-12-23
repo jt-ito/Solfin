@@ -254,6 +254,7 @@ public class BackupService : IBackupService
 
                     _logger.LogInformation("Try restore Database");
                     await dbContext.SaveChangesAsync().ConfigureAwait(false);
+                    await _jellyfinDatabaseProvider.AfterBulkImport(dbContext, CancellationToken.None).ConfigureAwait(false);
                     _logger.LogInformation("Restored database");
                 }
             }

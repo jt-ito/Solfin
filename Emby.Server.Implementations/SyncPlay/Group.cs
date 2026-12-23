@@ -282,6 +282,12 @@ namespace Emby.Server.Implementations.SyncPlay
         public bool IsGroupEmpty() => _participants.Count == 0;
 
         /// <summary>
+        /// Gets the sessions of the participants.
+        /// </summary>
+        /// <returns>The session identifiers.</returns>
+        public IReadOnlyList<string> GetSessionIds() => _participants.Values.Select(member => member.SessionId).ToList();
+
+        /// <summary>
         /// Initializes the group with the session's info.
         /// </summary>
         /// <param name="session">The session.</param>
