@@ -8,6 +8,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Globalization;
+using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -22,17 +23,22 @@ public class OptimizeDatabaseTaskTests
     private readonly Mock<IJellyfinDatabaseProvider> _provider = new();
     private readonly Mock<ISessionManager> _sessions = new();
     private readonly Mock<ILibraryManager> _library = new();
+    private readonly Mock<ITaskManager> _tasks = new();
+    private readonly List<IScheduledTaskWorker> _running = [];
 
     private OptimizeDatabaseTask CreateTask(params SessionInfo[] sessions)
     {
         _sessions.Setup(s => s.Sessions).Returns(sessions);
+        _tasks.Setup(t => t.ScheduledTasks).Returns([.. _running]);
         _provider.Setup(p => p.RunScheduledOptimisation(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _provider.Setup(p => p.CompactAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         return new OptimizeDatabaseTask(
             NullLogger<OptimizeDatabaseTask>.Instance,
             Mock.Of<ILocalizationManager>(),
             _provider.Object,
             _library.Object,
-            _sessions.Object)
+            _sessions.Object,
+            _tasks.Object)
         {
             MaxWait = TimeSpan.FromMilliseconds(300),
             PollInterval = TimeSpan.FromMilliseconds(20)
@@ -74,6 +80,27 @@ public class OptimizeDatabaseTaskTests
         await task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
 
         _provider.Verify(p => p.RunScheduledOptimisation(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task ExecuteAsync_CompactsOnlyWhenIdle(bool someoneActive, bool taskRunning, bool compacts)
+    {
+        var session = Session(false);
+        session.LastActivityDate = DateTime.UtcNow.AddMinutes(someoneActive ? -1 : -60);
+        if (taskRunning)
+        {
+            var other = Mock.Of<IScheduledTaskWorker>(t => t.State == TaskState.Running && t.ScheduledTask == Mock.Of<IScheduledTask>());
+            _running.Add(other);
+        }
+
+        var task = CreateTask(session);
+
+        await task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
+
+        _provider.Verify(p => p.CompactAsync(It.IsAny<CancellationToken>()), compacts ? Times.Once : Times.Never);
     }
 
     [Fact]

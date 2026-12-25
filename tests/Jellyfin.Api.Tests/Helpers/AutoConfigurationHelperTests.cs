@@ -25,9 +25,22 @@ public class AutoConfigurationHelperTests
     {
         var encoding = new EncodingOptions { HardwareAccelerationType = HardwareAccelerationType.qsv };
 
-        var recommendations = AutoConfigurationHelper.Recommend(Linux(node: "/dev/dri/renderD128", hwaccels: ["vaapi"]), new ServerConfiguration(), encoding);
+        var profile = Linux(node: "/dev/dri/renderD128", hwaccels: ["vaapi"]);
+        profile.IntelDevice = true;
+
+        var recommendations = AutoConfigurationHelper.Recommend(profile, new ServerConfiguration(), encoding);
 
         Assert.DoesNotContain(recommendations, r => r.Id == "hwaccel");
+    }
+
+    [Fact]
+    public void Apply_ReplacesQuickSyncWhenThereIsNoIntelGraphics()
+    {
+        var encoding = new EncodingOptions { HardwareAccelerationType = HardwareAccelerationType.qsv };
+
+        AutoConfigurationHelper.Apply(["hwaccel"], Linux(nvidia: true, hwaccels: ["cuda", "qsv"]), new ServerConfiguration(), encoding);
+
+        Assert.Equal(HardwareAccelerationType.nvenc, encoding.HardwareAccelerationType);
     }
 
     [Fact]

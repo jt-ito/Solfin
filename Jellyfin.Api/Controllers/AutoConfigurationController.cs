@@ -100,9 +100,18 @@ public class AutoConfigurationController : BaseJellyfinApiController
             MemoryMb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024),
             FfmpegHwaccels = _hwaccelsToAsk.Where(_mediaEncoder.SupportsHwaccel).ToArray(),
             NvidiaDevice = nvidia,
-            RenderNode = renderNode
+            RenderNode = renderNode,
+            IntelDevice = OperatingSystem.IsLinux() && HasIntelGraphics()
         };
     }
+
+    private static bool HasIntelGraphics()
+        => Directory.Exists("/sys/class/drm")
+            && Directory.EnumerateDirectories("/sys/class/drm", "renderD*").Any(e =>
+            {
+                var vendor = Path.Combine(e, "device", "vendor");
+                return System.IO.File.Exists(vendor) && System.IO.File.ReadAllText(vendor).Trim() == "0x8086";
+            });
 
     private static bool CanOpen(string path)
     {

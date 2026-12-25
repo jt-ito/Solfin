@@ -137,7 +137,7 @@ public partial class AudioNormalizationTask : IScheduledTask
 
                 if (Stopwatch.GetElapsedTime(startDbSaveInterval) > _dbSaveInterval)
                 {
-                    if (toSaveDbItems.Count > 1)
+                    if (toSaveDbItems.Count > 0)
                     {
                         _persistenceService.SaveItems(toSaveDbItems, cancellationToken);
                         toSaveDbItems.Clear();
@@ -157,7 +157,7 @@ public partial class AudioNormalizationTask : IScheduledTask
             // Update progress to start at the track gain percent calculation
             percent += nextPercent;
 
-            if (toSaveDbItems.Count > 1)
+            if (toSaveDbItems.Count > 0)
             {
                 _persistenceService.SaveItems(toSaveDbItems, cancellationToken);
                 toSaveDbItems.Clear();
@@ -169,37 +169,35 @@ public partial class AudioNormalizationTask : IScheduledTask
             var tracks = _libraryManager.GetItemList(new InternalItemsQuery { MediaTypes = [MediaType.Audio], IncludeItemTypes = [BaseItemKind.Audio], Parent = library, Recursive = true });
 
             var tracksComplete = 0;
-            foreach (var t in tracks)
+
+            // A few at a time: each measurement only uses one processor core
+            var parallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+            var parallel = new ParallelOptions { MaxDegreeOfParallelism = parallelism, CancellationToken = cancellationToken };
+            foreach (var chunk in tracks.Chunk(parallelism * 4))
             {
-                if (!t.NormalizationGain.HasValue && !t.LUFS.HasValue && t.IsFileProtocol)
+                var measured = chunk.Where(t => !t.NormalizationGain.HasValue && !t.LUFS.HasValue && t.IsFileProtocol).ToArray();
+                await Parallel.ForEachAsync(measured, parallel, async (t, token) =>
                 {
                     t.LUFS = await CalculateLUFSAsync(
                         string.Format(CultureInfo.InvariantCulture, "-i \"{0}\"", t.Path.EscapeProcessArgument()),
                         false,
-                        cancellationToken).ConfigureAwait(false);
-                    toSaveDbItems.Add(t);
-                }
+                        token).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+                toSaveDbItems.AddRange(measured);
 
-                if (Stopwatch.GetElapsedTime(startDbSaveInterval) > _dbSaveInterval)
+                if (toSaveDbItems.Count > 0 && Stopwatch.GetElapsedTime(startDbSaveInterval) > _dbSaveInterval)
                 {
-                    if (toSaveDbItems.Count > 1)
-                    {
-                        _persistenceService.SaveItems(toSaveDbItems, cancellationToken);
-                        toSaveDbItems.Clear();
-                    }
-
+                    _persistenceService.SaveItems(toSaveDbItems, cancellationToken);
+                    toSaveDbItems.Clear();
                     startDbSaveInterval = Stopwatch.GetTimestamp();
                 }
 
                 // Update sub-progress for track gain
-                tracksComplete++;
-                double trackPercent = tracksComplete;
-                trackPercent /= tracks.Count;
-
-                progress.Report(100 * (percent + (trackPercent * nextPercent)));
+                tracksComplete += chunk.Length;
+                progress.Report(100 * (percent + ((double)tracksComplete / tracks.Count * nextPercent)));
             }
 
-            if (toSaveDbItems.Count > 1)
+            if (toSaveDbItems.Count > 0)
             {
                 _persistenceService.SaveItems(toSaveDbItems, cancellationToken);
             }
@@ -227,7 +225,7 @@ public partial class AudioNormalizationTask : IScheduledTask
 
     private async Task<float?> CalculateLUFSAsync(string inputArgs, bool waitForExit, CancellationToken cancellationToken)
     {
-        var args = $"-hide_banner {inputArgs} -af ebur128=framelog=verbose -f null -";
+        var args = $"-hide_banner {inputArgs} -vn -sn -dn -af ebur128=framelog=verbose -f null -";
 
         using (var process = new Process()
         {

@@ -113,7 +113,10 @@ public class GuideManager : IGuideManager
         var newChannelIdList = new List<Guid>();
         var newProgramIdList = new List<Guid>();
 
-        var cleanDatabase = true;
+        // A service that cannot be read keeps what it had. The others are still cleaned up, so one broken plugin does
+        // not leave the channels of a removed tuner behind for ever.
+        var failedServices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var keptChannelIds = new HashSet<Guid>();
 
         foreach (var service in _liveTvManager.Services)
         {
@@ -132,7 +135,11 @@ public class GuideManager : IGuideManager
 
                 // The channels that failed did not report any programs, so cleaning the database
                 // would delete every program they provide instead of keeping the previous ones.
-                cleanDatabase &= !hasErrors;
+                if (hasErrors)
+                {
+                    failedServices.Add(service.Name);
+                    keptChannelIds.UnionWith(channelIds);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -140,7 +147,7 @@ public class GuideManager : IGuideManager
             }
             catch (Exception ex)
             {
-                cleanDatabase = false;
+                failedServices.Add(service.Name);
                 _logger.LogError(ex, "Error refreshing channels for service");
             }
 
@@ -151,11 +158,27 @@ public class GuideManager : IGuideManager
             progress.Report(100 * percent);
         }
 
-        if (cleanDatabase)
-        {
-            CleanDatabase(newChannelIdList.ToArray(), [BaseItemKind.LiveTvChannel], progress, cancellationToken);
-            CleanDatabase(newProgramIdList.ToArray(), [BaseItemKind.LiveTvProgram], progress, cancellationToken);
-        }
+        CleanDatabase(
+            newChannelIdList.ToArray(),
+            [BaseItemKind.LiveTvChannel],
+            item =>
+            {
+                var keep = item is LiveTvChannel channel && BelongsToFailedService(channel.ServiceName, failedServices);
+                if (keep)
+                {
+                    keptChannelIds.Add(item.Id);
+                }
+
+                return keep;
+            },
+            progress,
+            cancellationToken);
+        CleanDatabase(
+            newProgramIdList.ToArray(),
+            [BaseItemKind.LiveTvProgram],
+            item => keptChannelIds.Contains(item.ChannelId),
+            progress,
+            cancellationToken);
 
         var coreService = _liveTvManager.Services.OfType<DefaultLiveTvService>().FirstOrDefault();
         if (coreService is not null)
@@ -341,7 +364,15 @@ public class GuideManager : IGuideManager
         return (channels, programIds, hasErrors);
     }
 
-    private void CleanDatabase(Guid[] currentIdList, BaseItemKind[] validTypes, IProgress<double> progress, CancellationToken cancellationToken)
+    internal static bool BelongsToFailedService(string? serviceName, HashSet<string> failedServices)
+        => failedServices.Count > 0 && (string.IsNullOrEmpty(serviceName) || failedServices.Contains(serviceName));
+
+    private void CleanDatabase(
+        Guid[] currentIdList,
+        BaseItemKind[] validTypes,
+        Func<BaseItem, bool> mustKeep,
+        IProgress<double> progress,
+        CancellationToken cancellationToken)
     {
         var list = _itemRepo.GetItemIdsList(new InternalItemsQuery
         {
@@ -349,39 +380,19 @@ public class GuideManager : IGuideManager
             DtoOptions = new DtoOptions(false)
         });
 
+        var keep = currentIdList.ToHashSet();
         var numComplete = 0;
 
-        foreach (var itemId in list)
+        // In batches: a removed tuner can leave hundreds of thousands of channels behind
+        foreach (var chunk in list.Where(e => !e.IsEmpty() && !keep.Contains(e)).Chunk(500))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (itemId.IsEmpty())
-            {
-                // Somehow some invalid data got into the db. It probably predates the boundary checking
-                continue;
-            }
+            var items = _libraryManager.GetItemList(new InternalItemsQuery { ItemIds = chunk, DtoOptions = new DtoOptions(false) });
+            _libraryManager.DeleteItemsUnsafeFast(items.Where(e => !mustKeep(e)).ToArray());
 
-            if (!currentIdList.Contains(itemId))
-            {
-                var item = _libraryManager.GetItemById(itemId);
-
-                if (item is not null)
-                {
-                    _libraryManager.DeleteItem(
-                        item,
-                        new DeleteOptions
-                        {
-                            DeleteFileLocation = false,
-                            DeleteFromExternalProvider = false
-                        },
-                        false);
-                }
-            }
-
-            numComplete++;
-            double percent = numComplete / (double)list.Count;
-
-            progress.Report(100 * percent);
+            numComplete += chunk.Length;
+            progress.Report(Math.Min(100d, 100d * numComplete / list.Count));
         }
     }
 

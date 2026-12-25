@@ -45,7 +45,7 @@ The web client lives in a separate repository: [Solfin-web](https://github.com/j
 
 **Built-in PostgreSQL**
 - The server ships its own PostgreSQL (in `postgres/` next to the server) and starts and stops it itself, so nothing needs installing. New servers use it from the start.
-- A server with an existing SQLite `jellyfin.db` moves over by itself at the next start: every table is copied into a new database, each row is compared with the original, and only then is the switch made. The old file is kept as `jellyfin.db.migrated-to-postgres` and a copy is saved in `data/SQLiteBackups`. If anything fails the server stays on SQLite (three tries, then it stops trying until `postgres-upgrade-attempts.txt` is deleted).
+- A server with an existing SQLite `jellyfin.db` moves over by itself at the next start: every table is copied into a new database, each row is compared with the original, and only then is the switch made. The old file is kept as `jellyfin.db.migrated-to-postgres`. If anything fails the server stays on SQLite (three tries, then it stops trying until `postgres-upgrade-attempts.txt` is deleted).
 - To stay on SQLite, set `<KeepSqlite>true</KeepSqlite>` in `config/database.xml`. PostgreSQL will not run as root, so a server started as root stays on SQLite.
 - Its data lives in `data/postgres`, on port 54329 (localhost only).
 

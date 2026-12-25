@@ -93,23 +93,21 @@ public class TrickplayImagesTask : IScheduledTask
             query.StartIndex = startIndex;
             var videos = _libraryManager.GetItemList(query).OfType<Video>();
 
-            foreach (var video in videos)
+            var parallel = new ParallelOptions { MaxDegreeOfParallelism = _trickplayManager.Concurrency, CancellationToken = cancellationToken };
+            await Parallel.ForEachAsync(videos, parallel, async (video, token) =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
                 try
                 {
                     var libraryOptions = _libraryManager.GetLibraryOptions(video);
-                    await _trickplayManager.RefreshTrickplayDataAsync(video, false, libraryOptions, cancellationToken).ConfigureAwait(false);
+                    await _trickplayManager.RefreshTrickplayDataAsync(video, false, libraryOptions, token).ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!token.IsCancellationRequested)
                 {
                     _logger.LogError(ex, "Error creating trickplay files for {ItemName}", video.Name);
                 }
 
-                numComplete++;
-                progress.Report(100d * numComplete / numberOfVideos);
-            }
+                progress.Report(100d * Interlocked.Increment(ref numComplete) / numberOfVideos);
+            }).ConfigureAwait(false);
 
             startIndex += QueryPageLimit;
         }

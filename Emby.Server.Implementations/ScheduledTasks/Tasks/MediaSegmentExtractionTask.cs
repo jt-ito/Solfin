@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
@@ -82,25 +83,25 @@ public class MediaSegmentExtractionTask : IScheduledTask
             query.StartIndex = startIndex;
 
             var baseItems = _libraryManager.GetItemList(query);
-            var currentPageCount = baseItems.Count;
-            // TODO parallelize with Parallel.ForEach?
-            for (var i = 0; i < currentPageCount; i++)
+
+            // Seasons side by side; the episodes of one season in turn, as the first one analyzes all of them
+            var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 4, 1, 3), CancellationToken = cancellationToken };
+            await Parallel.ForEachAsync(baseItems.GroupBy(e => e.ParentId), parallel, async (group, token) =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var item = baseItems[i];
-                // Only local files supported
-                if (item.IsFileProtocol && File.Exists(item.Path))
+                foreach (var item in group)
                 {
-                    var libraryOptions = _libraryManager.GetLibraryOptions(item);
-                    await _mediaSegmentManager.RunSegmentPluginProviders(item, libraryOptions, false, cancellationToken).ConfigureAwait(false);
-                }
+                    token.ThrowIfCancellationRequested();
 
-                // Update progress
-                numComplete++;
-                double percent = (double)numComplete / numberOfVideos;
-                progress.Report(100 * percent);
-            }
+                    // Only local files supported
+                    if (item.IsFileProtocol && File.Exists(item.Path))
+                    {
+                        var libraryOptions = _libraryManager.GetLibraryOptions(item);
+                        await _mediaSegmentManager.RunSegmentPluginProviders(item, libraryOptions, false, token).ConfigureAwait(false);
+                    }
+
+                    progress.Report(100d * Interlocked.Increment(ref numComplete) / numberOfVideos);
+                }
+            }).ConfigureAwait(false);
 
             startIndex += pagesize;
         }

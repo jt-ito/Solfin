@@ -44,7 +44,9 @@ public partial class TrickplayManager : ITrickplayManager
     private readonly IPathManager _pathManager;
     private readonly IServiceProvider _serviceProvider;
 
-    private static readonly AsyncNonKeyedLocker _resourcePool = new(1);
+    // ponytail: by processor count only; make it a setting if a machine needs another number
+    private static readonly int _concurrency = Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
+    private static readonly AsyncNonKeyedLocker _resourcePool = new(_concurrency);
     private static readonly string[] _trickplayImgExtensions = [".jpg"];
 
     /// <summary>
@@ -83,6 +85,9 @@ public partial class TrickplayManager : ITrickplayManager
         _appPaths = appPaths;
         _pathManager = pathManager;
     }
+
+    /// <inheritdoc />
+    public int Concurrency => _concurrency;
 
     /// <inheritdoc />
     public async Task MoveGeneratedTrickplayDataAsync(Video video, LibraryOptions libraryOptions, CancellationToken cancellationToken)

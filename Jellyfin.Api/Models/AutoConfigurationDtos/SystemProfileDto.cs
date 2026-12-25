@@ -38,6 +38,11 @@ public class SystemProfileDto
     public bool NvidiaDevice { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether there is an Intel graphics device, which Quick Sync needs.
+    /// </summary>
+    public bool IntelDevice { get; set; }
+
+    /// <summary>
     /// Gets or sets the first render node of an Intel or AMD graphics device, for example /dev/dri/renderD128 (Linux), or null.
     /// </summary>
     public string? RenderNode { get; set; }

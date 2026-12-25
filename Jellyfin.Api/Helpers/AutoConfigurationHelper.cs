@@ -9,8 +9,8 @@ using MediaBrowser.Model.Entities;
 namespace Jellyfin.Api.Helpers;
 
 /// <summary>
-/// Works out which settings suit a machine, apart from the controller so it can be tested. It only suggests; it never
-/// replaces a hardware acceleration choice the administrator already made.
+/// Works out which settings suit a machine, apart from the controller so it can be tested. It only suggests; it only
+/// suggests another hardware acceleration than the chosen one when the chosen one cannot work on the machine.
 /// </summary>
 public static class AutoConfigurationHelper
 {
@@ -49,6 +49,12 @@ public static class AutoConfigurationHelper
         return (HardwareAccelerationType.none, null);
     }
 
+    // A choice made for another machine, for example Intel Quick Sync on a computer with no Intel graphics
+    private static bool CannotWork(SystemProfileDto profile, HardwareAccelerationType type)
+        => string.Equals(profile.OperatingSystem, "Linux", StringComparison.Ordinal)
+            && ((type == HardwareAccelerationType.qsv && !profile.IntelDevice)
+                || (type == HardwareAccelerationType.nvenc && !profile.NvidiaDevice));
+
     private static int Parallel(SystemProfileDto profile, int most)
         => profile.MemoryMb < LowMemoryMb ? 1 : Math.Clamp(profile.CpuCores / 2, 1, most);
 
@@ -74,7 +80,12 @@ public static class AutoConfigurationHelper
         var (hardware, _) = DetectHardware(profile);
         var effective = encoding.HardwareAccelerationType;
 
-        if (effective == HardwareAccelerationType.none && hardware != HardwareAccelerationType.none)
+        if (hardware != HardwareAccelerationType.none && CannotWork(profile, effective))
+        {
+            effective = hardware;
+            list.Add(Rec("hwaccel", "Hardware acceleration", encoding.HardwareAccelerationType, hardware, "The chosen method needs a graphics device this machine does not have, so the work falls back to the processor."));
+        }
+        else if (effective == HardwareAccelerationType.none && hardware != HardwareAccelerationType.none)
         {
             effective = hardware;
             list.Add(Rec("hwaccel", "Hardware acceleration", encoding.HardwareAccelerationType, hardware, "A graphics device that ffmpeg can use was found, which takes transcoding off the processor."));

@@ -14,6 +14,11 @@ namespace MediaBrowser.Controller.Trickplay;
 public interface ITrickplayManager
 {
     /// <summary>
+    /// Gets how many videos can have their trickplay images made at the same time.
+    /// </summary>
+    int Concurrency { get; }
+
+    /// <summary>
     /// Generates new trickplay images and metadata.
     /// </summary>
     /// <param name="video">The video.</param>

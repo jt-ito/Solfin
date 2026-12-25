@@ -169,12 +169,6 @@ public static class SqliteToPostgresUpgrade
         logger.LogInformation("Moving the database from SQLite to the built-in PostgreSQL. {File} is kept as it is.", sqlitePath);
 
         await source.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE)").ConfigureAwait(false);
-        var backupFolder = Path.Combine(paths.DataPath, "SQLiteBackups");
-        Directory.CreateDirectory(backupFolder);
-        var backup = Path.Combine(backupFolder, DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-before-postgres_" + SqliteFileName);
-        File.Copy(sqlitePath, backup);
-        logger.LogInformation("A copy of the SQLite database was saved as {Backup}", backup);
-
         SetAsideLeftovers(settings, logger);
 
         var server = EmbeddedPostgresServer.GetOrCreate(settings, logger);

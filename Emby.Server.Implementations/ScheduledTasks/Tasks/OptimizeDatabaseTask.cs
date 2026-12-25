@@ -22,6 +22,7 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
     private readonly IJellyfinDatabaseProvider _jellyfinDatabaseProvider;
     private readonly ILibraryManager _libraryManager;
     private readonly ISessionManager _sessionManager;
+    private readonly ITaskManager _taskManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OptimizeDatabaseTask" /> class.
@@ -31,13 +32,16 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
     /// <param name="jellyfinDatabaseProvider">Instance of the JellyfinDatabaseProvider that can be used for provider specific operations.</param>
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
+    /// <param name="taskManager">Instance of the <see cref="ITaskManager"/> interface.</param>
     public OptimizeDatabaseTask(
         ILogger<OptimizeDatabaseTask> logger,
         ILocalizationManager localization,
         IJellyfinDatabaseProvider jellyfinDatabaseProvider,
         ILibraryManager libraryManager,
-        ISessionManager sessionManager)
+        ISessionManager sessionManager,
+        ITaskManager taskManager)
     {
+        _taskManager = taskManager;
         _sessionManager = sessionManager;
         _logger = logger;
         _localization = localization;
@@ -113,11 +117,25 @@ public class OptimizeDatabaseTask : IScheduledTask, IConfigurableScheduledTask
         try
         {
             await _jellyfinDatabaseProvider.RunScheduledOptimisation(cancellationToken).ConfigureAwait(false);
+
+            // Giving space back locks tables, so it is stricter: nobody around and nothing else at work
+            if (IsIdle())
+            {
+                await _jellyfinDatabaseProvider.CompactAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Error while optimizing jellyfin.db");
         }
+    }
+
+    private bool IsIdle()
+    {
+        var recent = DateTime.UtcNow.AddMinutes(-10);
+        return !_libraryManager.IsScanRunning
+            && !_sessionManager.Sessions.Any(s => s.NowPlayingItem is not null || s.LastActivityDate > recent)
+            && !_taskManager.ScheduledTasks.Any(t => t.State != TaskState.Idle && t.ScheduledTask.Key != Key);
     }
 
     private bool IsSomethingPlaying() => _sessionManager.Sessions.Any(s => s.NowPlayingItem is not null);

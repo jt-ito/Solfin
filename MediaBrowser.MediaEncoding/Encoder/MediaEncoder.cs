@@ -847,6 +847,43 @@ namespace MediaBrowser.MediaEncoding.Encoder
             EncodingHelper encodingHelper,
             CancellationToken cancellationToken)
         {
+            if (allowHwAccel && _configurationManager.GetEncodingOptions().HardwareAccelerationType != HardwareAccelerationType.none)
+            {
+                try
+                {
+                    return await Extract(true).ConfigureAwait(false);
+                }
+                catch (FfmpegException ex)
+                {
+                    // A graphics device that is set up but cannot be used must not mean no images at all
+                    _logger.LogWarning(ex, "Image extraction failed with hardware acceleration, trying without. Check the hardware acceleration setting. Input: {InputFile}", inputFile);
+                }
+
+                return await Extract(false).ConfigureAwait(false);
+            }
+
+            return await Extract(allowHwAccel).ConfigureAwait(false);
+
+            Task<string> Extract(bool useHardware) => ExtractImagesOnInterval(
+                inputFile, container, mediaSource, imageStream, maxWidth, interval, useHardware, useHardware && enableHwEncoding, threads, qualityScale, priority, enableKeyFrameOnlyExtraction, encodingHelper, cancellationToken);
+        }
+
+        private async Task<string> ExtractImagesOnInterval(
+            string inputFile,
+            string container,
+            MediaSourceInfo mediaSource,
+            MediaStream imageStream,
+            int maxWidth,
+            TimeSpan interval,
+            bool allowHwAccel,
+            bool enableHwEncoding,
+            int? threads,
+            int? qualityScale,
+            ProcessPriorityClass? priority,
+            bool enableKeyFrameOnlyExtraction,
+            EncodingHelper encodingHelper,
+            CancellationToken cancellationToken)
+        {
             var options = allowHwAccel ? _configurationManager.GetEncodingOptions() : new EncodingOptions();
             threads ??= _threads;
 

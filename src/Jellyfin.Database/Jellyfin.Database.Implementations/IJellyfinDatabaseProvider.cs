@@ -45,6 +45,14 @@ public interface IJellyfinDatabaseProvider
     Task RunScheduledOptimisation(CancellationToken cancellationToken);
 
     /// <summary>
+    /// If supported this should give back the disk space of tables that are mostly empty after a large cleanup. It
+    /// locks those tables, so it is only called while the server is not in use.
+    /// </summary>
+    /// <param name="cancellationToken">The token to abort the operation.</param>
+    /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
+    Task CompactAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
     /// If supported this should refresh the query planner statistics, e.g. after a library scan changed the data.
     /// Unlike <see cref="RunScheduledOptimisation(CancellationToken)"/> it should not reclaim space, so that it stays
     /// cheap enough to run after every scan.

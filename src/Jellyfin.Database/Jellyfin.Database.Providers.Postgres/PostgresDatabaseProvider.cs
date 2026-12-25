@@ -21,6 +21,17 @@ namespace Jellyfin.Database.Providers.Postgres;
 public sealed class PostgresDatabaseProvider : IJellyfinDatabaseProvider
 {
     private const string BackupPrefix = "jellyfin_backup_";
+
+    // Tables over 64 MB that are at least four times the size their rows need. Run after ANALYZE.
+    internal const string BloatedTablesSql =
+        """
+        SELECT c.oid::regclass::text AS "Value"
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = 'r' AND n.nspname = current_schema() AND c.reltuples >= 0
+          AND pg_relation_size(c.oid) > 67108864
+          AND pg_relation_size(c.oid) > 4 * c.reltuples * (28 + COALESCE(
+              (SELECT SUM(s.avg_width * (1 - s.null_frac)) FROM pg_stats s WHERE s.schemaname = n.nspname AND s.tablename = c.relname), 0))
+        """;
     private readonly IApplicationPaths _applicationPaths;
     private readonly ILogger<PostgresDatabaseProvider> _logger;
     private PostgresSettings? _settings;
@@ -68,6 +79,39 @@ public sealed class PostgresDatabaseProvider : IJellyfinDatabaseProvider
     /// <inheritdoc/>
     public Task RunScheduledOptimisation(CancellationToken cancellationToken)
         => ExecuteAsync("VACUUM (ANALYZE)", cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task CompactAsync(CancellationToken cancellationToken)
+    {
+        if (DbContextFactory is null)
+        {
+            return;
+        }
+
+        var context = await DbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var tables = await context.Database.SqlQueryRaw<string>(BloatedTablesSql).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (tables.Count == 0)
+            {
+                return;
+            }
+
+            context.Database.SetCommandTimeout(TimeSpan.FromMinutes(30));
+
+            // One connection for everything, so the setting applies: give up rather than queue behind a long query.
+            await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await context.Database.ExecuteSqlRawAsync("SET lock_timeout = '5s'", cancellationToken).ConfigureAwait(false);
+            foreach (var table in tables)
+            {
+                _logger.LogInformation("Compacting the database table {Table}", table);
+
+                // The name comes from the server's own catalogue, already quoted
+                var sql = "VACUUM (FULL, ANALYZE) " + table;
+                await context.Database.ExecuteSqlRawAsync(sql, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
 
     /// <inheritdoc/>
     public Task RefreshStatistics(CancellationToken cancellationToken)
