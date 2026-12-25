@@ -213,6 +213,9 @@ public class TrailersController : BaseJellyfinApiController
     {
         var includeItemTypes = new[] { BaseItemKind.Trailer };
 
+        // It reads the signed in user from there
+        _itemsController.ControllerContext = ControllerContext;
+
         return await _itemsController
             .GetItems(
                 userId,

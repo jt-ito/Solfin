@@ -8,6 +8,7 @@ using Xunit;
 
 namespace Jellyfin.Controller.Tests.Entities;
 
+[Collection("LibraryManagerTests")]
 public class FolderKeepDateAddedTests
 {
     private static readonly DateTime _added = new(2024, 1, 2, 0, 0, 0, DateTimeKind.Utc);

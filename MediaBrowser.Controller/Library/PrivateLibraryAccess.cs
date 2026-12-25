@@ -22,7 +22,14 @@ public static class PrivateLibraryAccess
     /// </summary>
     public static readonly TimeSpan UnlockDuration = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// How long a title someone opened while it was visible can be played on after its last use, although its library is locked again.
+    /// </summary>
+    public static readonly TimeSpan PlayingDuration = TimeSpan.FromHours(2);
+
     private static readonly ConcurrentDictionary<Guid, DateTime> _unlockedUntil = new();
+
+    private static readonly ConcurrentDictionary<(Guid UserId, Guid ItemId), DateTime> _playingUntil = new();
 
     /// <summary>
     /// Gets the ids of the libraries the user made private, whether or not they are unlocked.
@@ -48,6 +55,15 @@ public static class PrivateLibraryAccess
         var ids = GetPrivateLibraryIds(user);
         return ids.Length == 0 || IsUnlocked(user.Id, out _) ? [] : ids;
     }
+
+    /// <summary>
+    /// Gets the locked libraries together with their folders. Items are stored under those folders, not under the library.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <returns>The library and folder ids to leave out of a query.</returns>
+    public static Guid[] GetLockedIdsForQuery(User user)
+        => [.. GetLockedLibraryIds(user)
+            .SelectMany(id => BaseItem.LibraryManager.GetItemById(id) is CollectionFolder library ? library.PhysicalFolderIds.Prepend(id) : [id])];
 
     /// <summary>
     /// Whether the user has unlocked their private libraries and for how long.
@@ -88,6 +104,49 @@ public static class PrivateLibraryAccess
     /// </summary>
     /// <param name="userId">The user.</param>
     public static void Lock(Guid userId) => _unlockedUntil.TryRemove(userId, out _);
+
+    /// <summary>
+    /// Remembers that the user opened a title they are allowed to see, so that a lock does not cut it off.
+    /// </summary>
+    /// <param name="userId">The user.</param>
+    /// <param name="itemId">The title.</param>
+    public static void StartPlaying(Guid userId, Guid itemId)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var (key, until) in _playingUntil)
+        {
+            if (until <= now)
+            {
+                _playingUntil.TryRemove(key, out _);
+            }
+        }
+
+        _playingUntil[(userId, itemId)] = now + PlayingDuration;
+    }
+
+    /// <summary>
+    /// Whether the user opened the title and has used it since. Counts as using it again.
+    /// </summary>
+    /// <param name="userId">The user, or empty for anyone.</param>
+    /// <param name="itemId">The title.</param>
+    /// <returns>True when it can be played on.</returns>
+    public static bool KeepPlaying(Guid userId, Guid itemId)
+    {
+        var now = DateTime.UtcNow;
+        var key = (userId, itemId);
+        if (userId.Equals(default))
+        {
+            key = _playingUntil.FirstOrDefault(p => p.Key.ItemId.Equals(itemId) && p.Value > now).Key;
+        }
+
+        if (!_playingUntil.TryGetValue(key, out var until) || until <= now)
+        {
+            return false;
+        }
+
+        _playingUntil[key] = now + PlayingDuration;
+        return true;
+    }
 
     /// <summary>
     /// Whether an item is, or is inside, a private library that is locked for the user.

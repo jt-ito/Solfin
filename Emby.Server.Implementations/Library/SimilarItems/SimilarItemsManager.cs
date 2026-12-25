@@ -491,7 +491,9 @@ public class SimilarItemsManager : ISimilarItemsManager
             ? [PersonType.Director]
             : Array.Empty<string>();
 
-        foreach (var name in names)
+        // ponytail: one query per person, and with nothing to suggest it went through every actor (80 queries, 6 s for 9 films).
+        // One query for all of them if suggestions ever turn out too few.
+        foreach (var name in names.Take(15))
         {
             var items = _libraryManager.GetItemList(new InternalItemsQuery(user)
             {

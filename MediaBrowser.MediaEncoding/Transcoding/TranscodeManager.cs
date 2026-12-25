@@ -657,8 +657,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
     private void OnFfMpegProcessExited(Process process, TranscodingJob job, StreamState state)
     {
-        job.HasExited = true;
         job.ExitCode = process.ExitCode;
+        job.HasExited = true;
 
         ReportTranscodingProgress(job, state, null, null, null, null, null);
 

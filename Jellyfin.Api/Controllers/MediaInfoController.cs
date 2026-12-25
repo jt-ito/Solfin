@@ -27,6 +27,7 @@ namespace Jellyfin.Api.Controllers;
 /// </summary>
 [Route("")]
 [Authorize]
+[BlockLockedMedia]
 public class MediaInfoController : BaseJellyfinApiController
 {
     private readonly IMediaSourceManager _mediaSourceManager;
@@ -78,7 +79,7 @@ public class MediaInfoController : BaseJellyfinApiController
         var user = userId.IsNullOrEmpty()
             ? null
             : _userManager.GetUserById(userId.Value);
-        var item = _libraryManager.GetItemById<BaseItem>(itemId, user);
+        var item = _libraryManager.GetItemToPlay<BaseItem>(itemId, user?.Id);
         if (item is null)
         {
             return NotFound();
@@ -168,7 +169,7 @@ public class MediaInfoController : BaseJellyfinApiController
         var user = userId.IsNullOrEmpty()
             ? null
             : _userManager.GetUserById(userId.Value);
-        var item = _libraryManager.GetItemById<BaseItem>(itemId, user);
+        var item = _libraryManager.GetItemToPlay<BaseItem>(itemId, user?.Id);
         if (item is null)
         {
             return NotFound();

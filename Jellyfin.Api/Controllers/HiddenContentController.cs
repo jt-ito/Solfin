@@ -96,17 +96,17 @@ public class HiddenContentController : BaseJellyfinApiController
 
         var ids = user.GetPreferenceValues<Guid>(PreferenceKind.HiddenContent);
         var entries = new List<HiddenContentEntryDto>();
-        var stillThere = new List<Guid>();
+        var gone = new List<Guid>();
         foreach (var id in ids)
         {
             // Looked up directly, so the hidden list itself does not hide them.
             var item = _libraryManager.GetItemById(id);
             if (item is null)
             {
+                gone.Add(id);
                 continue;
             }
 
-            stillThere.Add(id);
             if (item.IsVisible(user))
             {
                 entries.Add(ToEntry(item));
@@ -114,9 +114,9 @@ public class HiddenContentController : BaseJellyfinApiController
         }
 
         // Items that were deleted from the library are dropped from the list, which also frees room.
-        if (stillThere.Count != ids.Length)
+        if (gone.Count > 0)
         {
-            await SaveIds(user, stillThere).ConfigureAwait(false);
+            await ChangeIds(user, current => [.. current.Except(gone)]).ConfigureAwait(false);
         }
 
         return entries;
@@ -144,14 +144,8 @@ public class HiddenContentController : BaseJellyfinApiController
             return NotFound();
         }
 
-        var updated = HiddenContentHelper.Add(user.GetPreferenceValues<Guid>(PreferenceKind.HiddenContent), itemId);
-        if (updated is null)
-        {
-            return BadRequest("The hidden list is full.");
-        }
-
-        await SaveIds(user, updated).ConfigureAwait(false);
-        return NoContent();
+        var saved = await ChangeIds(user, current => HiddenContentHelper.Add(current, itemId)).ConfigureAwait(false);
+        return saved ? NoContent() : BadRequest("The hidden list is full.");
     }
 
     /// <summary>
@@ -183,7 +177,7 @@ public class HiddenContentController : BaseJellyfinApiController
             return refused;
         }
 
-        await SaveIds(user, user.GetPreferenceValues<Guid>(PreferenceKind.HiddenContent).Where(id => !id.Equals(itemId))).ConfigureAwait(false);
+        await ChangeIds(user, current => [.. current.Where(id => !id.Equals(itemId))]).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -215,7 +209,7 @@ public class HiddenContentController : BaseJellyfinApiController
             return refused;
         }
 
-        await SaveIds(user, []).ConfigureAwait(false);
+        await ChangeIds(user, _ => []).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -255,8 +249,14 @@ public class HiddenContentController : BaseJellyfinApiController
             return refused;
         }
 
-        user.SetPreference(PreferenceKind.HiddenContentPin, [HiddenContentHelper.HashPin(pinDto.NewPin)]);
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
+        var hash = HiddenContentHelper.HashPin(pinDto.NewPin);
+        await _userManager.ChangeUserAsync(
+            user.Id,
+            u =>
+            {
+                u.SetPreference(PreferenceKind.HiddenContentPin, [hash]);
+                return true;
+            }).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -291,14 +291,19 @@ public class HiddenContentController : BaseJellyfinApiController
         }
 
         // Private libraries are only protected by this PIN, so it can not go while there are any.
-        if (PrivateLibraryAccess.GetPrivateLibraryIds(user).Length > 0)
-        {
-            return BadRequest("Make your private libraries public before removing the PIN.");
-        }
+        var saved = await _userManager.ChangeUserAsync(
+            user.Id,
+            u =>
+            {
+                if (PrivateLibraryAccess.GetPrivateLibraryIds(u).Length > 0)
+                {
+                    return false;
+                }
 
-        user.SetPreference(PreferenceKind.HiddenContentPin, []);
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-        return NoContent();
+                u.SetPreference(PreferenceKind.HiddenContentPin, []);
+                return true;
+            }).ConfigureAwait(false);
+        return saved ? NoContent() : BadRequest("Make your private libraries public before removing the PIN.");
     }
 
     private static string? GetStoredPin(User user)
@@ -334,11 +339,20 @@ public class HiddenContentController : BaseJellyfinApiController
     private User? GetUser(Guid? userId)
         => _userManager.GetUserById(RequestHelpers.GetUserId(User, userId));
 
-    private async Task SaveIds(User user, IEnumerable<Guid> ids)
-    {
-        user.SetPreference(PreferenceKind.HiddenContent, ids.Select(id => id.ToString()).ToArray());
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-    }
+    private Task<bool> ChangeIds(User user, Func<Guid[], Guid[]?> change)
+        => _userManager.ChangeUserAsync(
+            user.Id,
+            u =>
+            {
+                var updated = change(u.GetPreferenceValues<Guid>(PreferenceKind.HiddenContent));
+                if (updated is null)
+                {
+                    return false;
+                }
+
+                u.SetPreference(PreferenceKind.HiddenContent, updated.Select(id => id.ToString()).ToArray());
+                return true;
+            });
 
     /// <summary>
     /// Checks the PIN, if one is set. Returns the response to send when the PIN is not accepted, or null to go on.

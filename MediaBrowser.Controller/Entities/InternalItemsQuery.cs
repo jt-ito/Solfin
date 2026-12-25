@@ -257,7 +257,7 @@ namespace MediaBrowser.Controller.Entities
         public Guid[] HiddenItemIds { get; set; }
 
         /// <summary>
-        /// Gets or sets the libraries the user made private and has not unlocked. They and everything in them are left out.
+        /// Gets or sets the libraries the user made private and has not unlocked, with their folders. They and everything in them are left out.
         /// </summary>
         public Guid[] PrivateLibraryIds { get; set; }
 
@@ -560,7 +560,7 @@ namespace MediaBrowser.Controller.Entities
                 .ToArray();
 
             HiddenItemIds = user.GetPreferenceValues<Guid>(PreferenceKind.HiddenContent);
-            PrivateLibraryIds = PrivateLibraryAccess.GetLockedLibraryIds(user);
+            PrivateLibraryIds = PrivateLibraryAccess.GetLockedIdsForQuery(user);
 
             UserHasContentRestrictions = user.HasContentRestrictions();
             User = user;

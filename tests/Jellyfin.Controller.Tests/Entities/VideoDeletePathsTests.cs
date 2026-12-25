@@ -9,6 +9,7 @@ using Xunit;
 
 namespace Jellyfin.Controller.Tests.Entities;
 
+[Collection("LibraryManagerTests")]
 public class VideoDeletePathsTests
 {
     private static List<string> Delete(params (string Name, bool IsDirectory)[] entries)

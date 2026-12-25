@@ -515,9 +515,10 @@ namespace Emby.Server.Implementations.Library
                     data.Played = playedToCompletion = true;
                 }
             }
-            else if (!hasRuntime)
+            else if (!hasRuntime && (positionTicks > 0 || item is Book))
             {
-                // If we don't know the runtime we'll just have to assume it was fully played
+                // If we don't know the runtime we'll just have to assume it was fully played,
+                // unless it stopped at the very start: then it did not play at all, for example because the file is broken
                 data.Played = playedToCompletion = true;
                 positionTicks = 0;
             }

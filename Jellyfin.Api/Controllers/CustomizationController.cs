@@ -157,15 +157,20 @@ public class CustomizationController : BaseJellyfinApiController
             return NotFound();
         }
 
-        var updated = CustomizationHelper.Add(user.GetPreference(PreferenceKind.Bookmarks), itemId, request.Seconds, request.Label);
-        if (updated is null)
-        {
-            return BadRequest("The bookmark is out of range, or there are too many.");
-        }
+        var saved = await _userManager.ChangeUserAsync(
+            user.Id,
+            u =>
+            {
+                var updated = CustomizationHelper.Add(u.GetPreference(PreferenceKind.Bookmarks), itemId, request.Seconds, request.Label);
+                if (updated is null)
+                {
+                    return false;
+                }
 
-        user.SetPreference(PreferenceKind.Bookmarks, updated);
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-        return NoContent();
+                u.SetPreference(PreferenceKind.Bookmarks, updated);
+                return true;
+            }).ConfigureAwait(false);
+        return saved ? NoContent() : BadRequest("The bookmark is out of range, or there are too many.");
     }
 
     /// <summary>
@@ -181,14 +186,13 @@ public class CustomizationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> RemoveBookmark([FromRoute] Guid itemId, [FromQuery] int seconds)
     {
-        var user = _userManager.GetUserById(User.GetUserId());
-        if (user is null)
-        {
-            return NotFound();
-        }
-
-        user.SetPreference(PreferenceKind.Bookmarks, CustomizationHelper.Remove(user.GetPreference(PreferenceKind.Bookmarks), itemId, seconds));
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-        return NoContent();
+        var saved = await _userManager.ChangeUserAsync(
+            User.GetUserId(),
+            user =>
+            {
+                user.SetPreference(PreferenceKind.Bookmarks, CustomizationHelper.Remove(user.GetPreference(PreferenceKind.Bookmarks), itemId, seconds));
+                return true;
+            }).ConfigureAwait(false);
+        return saved ? NoContent() : NotFound();
     }
 }

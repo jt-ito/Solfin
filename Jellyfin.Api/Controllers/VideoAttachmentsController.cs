@@ -20,6 +20,7 @@ namespace Jellyfin.Api.Controllers;
 /// </summary>
 [Route("Videos")]
 [Tags("Video")]
+[BlockLockedMedia]
 public class VideoAttachmentsController : BaseJellyfinApiController
 {
     private readonly ILibraryManager _libraryManager;
@@ -59,7 +60,7 @@ public class VideoAttachmentsController : BaseJellyfinApiController
     {
         try
         {
-            var item = _libraryManager.GetItemById<BaseItem>(videoId, User.GetUserId());
+            var item = _libraryManager.GetItemToPlay<BaseItem>(videoId, User.GetUserId());
             if (item is null)
             {
                 return NotFound();

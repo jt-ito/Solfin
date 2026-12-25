@@ -146,5 +146,14 @@ namespace Jellyfin.Api.Tests.Controllers
 
             Assert.Equal(0, job.ActiveRequestCount);
         }
+
+        [Theory]
+        [InlineData(120, 600, true)]
+        [InlineData(575, 600, false)]
+        [InlineData(6950, 7200, false)]
+        [InlineData(3600, 7200, true)]
+        [InlineData(120, null, false)]
+        public void IsPastCutOffFile_OnlyFarFromTheEnd(int start, int? runtime, bool expected)
+            => Assert.Equal(expected, DynamicHlsController.IsPastCutOffFile(start * TimeSpan.TicksPerSecond, runtime * TimeSpan.TicksPerSecond));
     }
 }

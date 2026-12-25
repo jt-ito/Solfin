@@ -58,7 +58,7 @@ public static class AutoConfigurationHelper
     private static int Parallel(SystemProfileDto profile, int most)
         => profile.MemoryMb < LowMemoryMb ? 1 : Math.Clamp(profile.CpuCores / 2, 1, most);
 
-    private static RecommendationDto Rec(string id, string label, object current, object recommended, string reason) => new()
+    private static AutoConfigurationRecommendationDto Rec(string id, string label, object current, object recommended, string reason) => new()
     {
         Id = id,
         Label = label,
@@ -74,9 +74,9 @@ public static class AutoConfigurationHelper
     /// <param name="config">The server configuration.</param>
     /// <param name="encoding">The transcoding options.</param>
     /// <returns>The recommendations, none when the settings already suit the machine.</returns>
-    public static IReadOnlyList<RecommendationDto> Recommend(SystemProfileDto profile, ServerConfiguration config, EncodingOptions encoding)
+    public static IReadOnlyList<AutoConfigurationRecommendationDto> Recommend(SystemProfileDto profile, ServerConfiguration config, EncodingOptions encoding)
     {
-        var list = new List<RecommendationDto>();
+        var list = new List<AutoConfigurationRecommendationDto>();
         var (hardware, _) = DetectHardware(profile);
         var effective = encoding.HardwareAccelerationType;
 

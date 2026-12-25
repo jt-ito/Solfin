@@ -38,6 +38,7 @@ namespace Jellyfin.Api.Controllers;
 /// Subtitle controller.
 /// </summary>
 [Route("")]
+[BlockLockedMedia]
 public class SubtitleController : BaseJellyfinApiController
 {
     private readonly IServerConfigurationManager _serverConfigurationManager;
@@ -348,13 +349,18 @@ public class SubtitleController : BaseJellyfinApiController
         [FromRoute, Required] string mediaSourceId,
         [FromQuery, Required] int segmentLength)
     {
-        var item = _libraryManager.GetItemById<Video>(itemId, User.GetUserId());
+        var item = _libraryManager.GetItemToPlay<Video>(itemId, User.GetUserId());
         if (item is null)
         {
             return NotFound();
         }
 
         var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, false, CancellationToken.None).ConfigureAwait(false);
+
+        if (mediaSource is null)
+        {
+            return NotFound();
+        }
 
         var runtime = mediaSource.RunTimeTicks ?? -1;
 

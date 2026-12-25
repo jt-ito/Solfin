@@ -270,7 +270,15 @@ namespace Emby.Server.Implementations.Session
                     try
                     {
                         user.LastActivityDate = activityDate;
-                        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
+
+                        // Only the date: this user was loaded a while ago, and saving all of it would undo newer changes.
+                        await _userManager.ChangeUserAsync(
+                            user.Id,
+                            u =>
+                            {
+                                u.LastActivityDate = activityDate;
+                                return true;
+                            }).ConfigureAwait(false);
                     }
                     catch (DbUpdateConcurrencyException)
                     {
@@ -933,6 +941,7 @@ namespace Emby.Server.Implementations.Session
                 foreach (var user in users)
                 {
                     OnPlaybackProgress(user, progressItem, info);
+                    PrivateLibraryAccess.KeepPlaying(user.Id, info.ItemId);
                 }
             }
 

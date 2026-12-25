@@ -12,6 +12,7 @@ using J2N.Collections.Generic.Extensions;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
+using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
@@ -33,6 +34,9 @@ namespace Jellyfin.Server.Implementations.Trickplay;
 /// </summary>
 public partial class TrickplayManager : ITrickplayManager
 {
+    private const string FailureMarkerName = ".failed";
+    private const string WriteTestFileName = ".jellyfin-trickplay";
+
     private readonly ILogger<TrickplayManager> _logger;
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IFileSystem _fileSystem;
@@ -48,6 +52,9 @@ public partial class TrickplayManager : ITrickplayManager
     private static readonly int _concurrency = Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
     private static readonly AsyncNonKeyedLocker _resourcePool = new(_concurrency);
     private static readonly string[] _trickplayImgExtensions = [".jpg"];
+
+    // A failure can also come from a full disk or a share that was away, so it does not count forever
+    private static readonly TimeSpan _failureRetention = TimeSpan.FromDays(30);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayManager"/> class.
@@ -400,6 +407,9 @@ public partial class TrickplayManager : ITrickplayManager
         CancellationToken cancellationToken)
     {
         var imgTempDir = string.Empty;
+        DirectoryInfo? outputDir = null;
+        var failureMarker = string.Empty;
+        var mediaSignature = string.Empty;
 
         using (await _resourcePool.LockAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -442,47 +452,24 @@ public partial class TrickplayManager : ITrickplayManager
 
                 var tileWidth = options.TileWidth;
                 var tileHeight = options.TileHeight;
-                var outputDir = new DirectoryInfo(GetTrickplayDirectory(video, tileWidth, tileHeight, actualWidth, saveWithMedia));
+                outputDir = new DirectoryInfo(GetTrickplayDirectory(video, tileWidth, tileHeight, actualWidth, saveWithMedia));
 
-                // Import existing trickplay tiles
-                if (!replace && outputDir.Exists)
+                // Tiles that are on disk were put in the database by DiscoverExistingTrickplayAsync
+                if (!replace
+                    && HasTrickplayTiles(outputDir.FullName)
+                    && await HasTrickplayResolutionAsync(video.Id, actualWidth).ConfigureAwait(false))
                 {
-                    var existingFiles = outputDir.GetFiles();
-                    if (existingFiles.Length > 0)
-                    {
-                        var hasTrickplayResolution = await HasTrickplayResolutionAsync(video.Id, actualWidth).ConfigureAwait(false);
-                        if (hasTrickplayResolution)
-                        {
-                            _logger.LogDebug("Found existing trickplay files for {ItemId}.", video.Id);
-                            return;
-                        }
+                    _logger.LogDebug("Found existing trickplay files for {ItemId}.", video.Id);
+                    return;
+                }
 
-                        // Import tiles
-                        var localTrickplayInfo = new TrickplayInfo
-                        {
-                            ItemId = video.Id,
-                            Width = width,
-                            Interval = options.Interval,
-                            TileWidth = options.TileWidth,
-                            TileHeight = options.TileHeight,
-                            ThumbnailCount = existingFiles.Length,
-                            Height = 0,
-                            Bandwidth = 0
-                        };
-
-                        foreach (var tile in existingFiles)
-                        {
-                            var image = _imageEncoder.GetImageSize(tile.FullName);
-                            localTrickplayInfo.Height = Math.Max(localTrickplayInfo.Height, (int)Math.Ceiling((double)image.Height / localTrickplayInfo.TileHeight));
-                            var bitrate = (int)Math.Ceiling((decimal)tile.Length * 8 / localTrickplayInfo.TileWidth / localTrickplayInfo.TileHeight / (localTrickplayInfo.Interval / 1000));
-                            localTrickplayInfo.Bandwidth = Math.Max(localTrickplayInfo.Bandwidth, bitrate);
-                        }
-
-                        await SaveTrickplayInfo(localTrickplayInfo).ConfigureAwait(false);
-
-                        _logger.LogDebug("Imported existing trickplay files for {ItemId}.", video.Id);
-                        return;
-                    }
+                failureMarker = Path.Combine(_pathManager.GetTrickplayDirectory(video), FailureMarkerName);
+                var mediaInfo = new FileInfo(mediaPath);
+                mediaSignature = string.Create(CultureInfo.InvariantCulture, $"{mediaInfo.Length} {mediaInfo.LastWriteTimeUtc.Ticks}");
+                if (!replace && IsKnownFailure(failureMarker, mediaSignature, DateTime.UtcNow))
+                {
+                    _logger.LogDebug("Skipping {Path}, creating trickplay files for it failed before.", mediaPath);
+                    return;
                 }
 
                 // Generate trickplay tiles
@@ -494,7 +481,7 @@ public partial class TrickplayManager : ITrickplayManager
                 {
                     _logger.LogDebug("Verifying write permission in media directory {OutputDir}", outputDir);
                     Directory.CreateDirectory(outputDir.FullName);
-                    FileHelper.CreateEmpty(Path.Combine(outputDir.FullName, ".jellyfin-trickplay"));
+                    FileHelper.CreateEmpty(Path.Combine(outputDir.FullName, WriteTestFileName));
                 }
 
                 await _serviceProvider.GetRequiredService<ITranscodeManager>().WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
@@ -537,6 +524,12 @@ public partial class TrickplayManager : ITrickplayManager
                         trickplayInfo.ItemId = video.Id;
                         await SaveTrickplayInfo(trickplayInfo).ConfigureAwait(false);
 
+                        // Its folder is not there when the tiles are saved with the media
+                        if (File.Exists(failureMarker))
+                        {
+                            File.Delete(failureMarker);
+                        }
+
                         _logger.LogInformation("Finished creation of trickplay files for {0}", mediaPath);
                     }
                     else
@@ -553,6 +546,16 @@ public partial class TrickplayManager : ITrickplayManager
                     outputDir.Delete(true);
                 }
             }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch (FfmpegException ex)
+            {
+                _logger.LogError(ex, "Error creating trickplay images. Trying again when the file changes, or after {Days} days.", _failureRetention.TotalDays);
+                Directory.CreateDirectory(Path.GetDirectoryName(failureMarker)!);
+                await File.WriteAllTextAsync(failureMarker, mediaSignature, CancellationToken.None).ConfigureAwait(false);
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error creating trickplay images.");
@@ -563,7 +566,52 @@ public partial class TrickplayManager : ITrickplayManager
                 {
                     Directory.Delete(imgTempDir, true);
                 }
+
+                if (saveWithMedia && outputDir is not null)
+                {
+                    DeleteFolderWithoutTiles(outputDir);
+                }
             }
+        }
+    }
+
+    /// <summary>
+    /// Checks whether ffmpeg could not read this very file before. Trying again every night would cost the same time
+    /// every night.
+    /// </summary>
+    /// <param name="markerPath">The path of the note left by the failure.</param>
+    /// <param name="mediaSignature">The size and date of the file.</param>
+    /// <param name="now">The current time.</param>
+    /// <returns><c>true</c> if the file is to be skipped.</returns>
+    internal static bool IsKnownFailure(string markerPath, string mediaSignature, DateTime now)
+        => File.Exists(markerPath)
+            && now - File.GetLastWriteTimeUtc(markerPath) < _failureRetention
+            && string.Equals(File.ReadAllText(markerPath), mediaSignature, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Takes away the folder made next to the media when no tiles ended up in it.
+    /// </summary>
+    /// <param name="outputDir">The folder for the tiles.</param>
+    internal static void DeleteFolderWithoutTiles(DirectoryInfo outputDir)
+    {
+        try
+        {
+            if (!Directory.Exists(outputDir.FullName) || HasTrickplayTiles(outputDir.FullName))
+            {
+                return;
+            }
+
+            // Not recursive: anything else in there is not ours
+            File.Delete(Path.Combine(outputDir.FullName, WriteTestFileName));
+            Directory.Delete(outputDir.FullName);
+            if (outputDir.Parent is { } parent && !parent.EnumerateFileSystemInfos().Any())
+            {
+                parent.Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left for the next run
         }
     }
 
@@ -595,33 +643,29 @@ public partial class TrickplayManager : ITrickplayManager
             /*
              * Generate trickplay tiles from sets of thumbnails
              */
-            var imageOptions = new ImageCollageOptions
-            {
-                Width = trickplayInfo.TileWidth,
-                Height = trickplayInfo.TileHeight
-            };
-
             var thumbnailsPerTile = trickplayInfo.TileWidth * trickplayInfo.TileHeight;
             var requiredTiles = (int)Math.Ceiling((double)images.Count / thumbnailsPerTile);
 
-            for (int i = 0; i < requiredTiles; i++)
+            // The first one tells the height for the others
+            trickplayInfo.Height = CreateTile(0);
+            Parallel.For(1, requiredTiles, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, i => CreateTile(i));
+
+            var largestTile = Enumerable.Range(0, requiredTiles).Max(i => new FileInfo(GetTilePath(i)).Length);
+            trickplayInfo.Bandwidth = (int)Math.Ceiling(largestTile * 8m / trickplayInfo.TileWidth / trickplayInfo.TileHeight / (trickplayInfo.Interval / 1000m));
+
+            string GetTilePath(int index) => Path.Combine(workDir, $"{index}.jpg");
+
+            int CreateTile(int index)
             {
-                // Set output/input paths
-                var tilePath = Path.Combine(workDir, $"{i}.jpg");
-
-                imageOptions.OutputPath = tilePath;
-                imageOptions.InputPaths = images.Skip(i * thumbnailsPerTile).Take(Math.Min(thumbnailsPerTile, images.Count - (i * thumbnailsPerTile))).ToList();
-
-                // Generate image and use returned height for tiles info
-                var height = _imageEncoder.CreateTrickplayTile(imageOptions, options.JpegQuality, trickplayInfo.Width, trickplayInfo.Height != 0 ? trickplayInfo.Height : null);
-                if (trickplayInfo.Height == 0)
+                var imageOptions = new ImageCollageOptions
                 {
-                    trickplayInfo.Height = height;
-                }
+                    Width = trickplayInfo.TileWidth,
+                    Height = trickplayInfo.TileHeight,
+                    OutputPath = GetTilePath(index),
+                    InputPaths = images.Skip(index * thumbnailsPerTile).Take(thumbnailsPerTile).ToList()
+                };
 
-                // Update bitrate
-                var bitrate = (int)Math.Ceiling(new FileInfo(tilePath).Length * 8m / trickplayInfo.TileWidth / trickplayInfo.TileHeight / (trickplayInfo.Interval / 1000m));
-                trickplayInfo.Bandwidth = Math.Max(trickplayInfo.Bandwidth, bitrate);
+                return _imageEncoder.CreateTrickplayTile(imageOptions, options.JpegQuality, trickplayInfo.Width, trickplayInfo.Height != 0 ? trickplayInfo.Height : null);
             }
 
             /*

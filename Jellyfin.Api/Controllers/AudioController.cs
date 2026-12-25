@@ -16,6 +16,7 @@ namespace Jellyfin.Api.Controllers;
 /// <summary>
 /// The audio controller.
 /// </summary>
+[BlockLockedMedia]
 public class AudioController : BaseJellyfinApiController
 {
     private readonly AudioHelper _audioHelper;

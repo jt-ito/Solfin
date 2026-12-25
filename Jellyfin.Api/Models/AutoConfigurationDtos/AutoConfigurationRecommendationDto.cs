@@ -3,7 +3,7 @@ namespace Jellyfin.Api.Models.AutoConfigurationDtos;
 /// <summary>
 /// One setting that would be better for this machine.
 /// </summary>
-public class RecommendationDto
+public class AutoConfigurationRecommendationDto
 {
     /// <summary>
     /// Gets or sets the name that is used to apply it.

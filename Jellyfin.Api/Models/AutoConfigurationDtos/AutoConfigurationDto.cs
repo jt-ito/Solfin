@@ -15,5 +15,5 @@ public class AutoConfigurationDto
     /// <summary>
     /// Gets or sets the settings that differ from what is recommended.
     /// </summary>
-    public RecommendationDto[] Recommendations { get; set; } = Array.Empty<RecommendationDto>();
+    public AutoConfigurationRecommendationDto[] Recommendations { get; set; } = Array.Empty<AutoConfigurationRecommendationDto>();
 }

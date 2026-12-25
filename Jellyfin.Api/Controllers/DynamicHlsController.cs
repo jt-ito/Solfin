@@ -38,6 +38,7 @@ namespace Jellyfin.Api.Controllers;
 [Route("")]
 [Authorize]
 [ApiExplorerSettings(IgnoreApi = true)]
+[BlockLockedMedia]
 public class DynamicHlsController : BaseJellyfinApiController
 {
     private const EncoderPreset DefaultVodEncoderPreset = EncoderPreset.veryfast;
@@ -1539,7 +1540,24 @@ public class DynamicHlsController : BaseJellyfinApiController
 
             _logger.LogDebug("returning {0} [general case]", segmentPath);
             job ??= _transcodeManager.OnTranscodeBeginRequest(playlistPath, TranscodingJobType);
-            return await GetSegmentResult(state, playlistPath, segmentPath, segmentExtension, segmentId, job, cancellationToken).ConfigureAwait(false);
+            var result = await GetSegmentResult(state, playlistPath, segmentPath, segmentExtension, segmentId, job, cancellationToken).ConfigureAwait(false);
+
+            // Past the point where a file is cut off, FFmpeg finishes at once with an empty segment or the last seconds of
+            // the file once more. The player would run on to the end over a frozen picture and count it as watched.
+            // 503 instead of 404, so players ask again in case the file was only unreadable for a moment.
+            if (startTranscoding
+                && job is { HasExited: true, ExitCode: 0 }
+                && !cancellationToken.IsCancellationRequested
+                && IsPastCutOffFile(state.Request.CurrentRuntimeTicks, state.RunTimeTicks)
+                && !System.IO.File.Exists(GetSegmentPath(state, playlistPath, segmentId + 1)))
+            {
+                System.IO.File.Delete(segmentPath);
+                _logger.LogWarning("{Path} ends before segment {Index}, it is damaged or incomplete", state.MediaPath, segmentId);
+                Response.Headers.Append("X-File-Incomplete", "1"); // tells the web client it is not the server that is unavailable
+                return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+
+            return result;
         }
     }
 
@@ -2015,6 +2033,15 @@ public class DynamicHlsController : BaseJellyfinApiController
 
         return FileStreamResponseHelpers.GetStaticFileResult(segmentPath, MimeTypes.GetMimeType(segmentPath));
     }
+
+    /// <summary>
+    /// Whether having nothing after this segment means the end of the file is missing. Files often claim to be a little longer than they are.
+    /// </summary>
+    /// <param name="segmentStartTicks">Where the segment starts.</param>
+    /// <param name="runtimeTicks">The length the file claims to have.</param>
+    /// <returns>True if it is too far from the end to be normal.</returns>
+    internal static bool IsPastCutOffFile(long segmentStartTicks, long? runtimeTicks)
+        => runtimeTicks - segmentStartTicks > Math.Max(TimeSpan.TicksPerSecond * 30, runtimeTicks.GetValueOrDefault() / 20);
 
     private int? GetCurrentTranscodingIndex(string playlist, string segmentExtension)
     {

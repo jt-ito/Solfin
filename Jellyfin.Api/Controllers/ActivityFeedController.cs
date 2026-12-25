@@ -112,15 +112,14 @@ public class ActivityFeedController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> SetSharing([FromQuery] bool share)
     {
-        var user = _userManager.GetUserById(User.GetUserId());
-        if (user is null)
-        {
-            return NotFound();
-        }
-
-        user.SetPreference(PreferenceKind.HideActivity, share ? Array.Empty<string>() : ["true"]);
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-        return NoContent();
+        var saved = await _userManager.ChangeUserAsync(
+            User.GetUserId(),
+            user =>
+            {
+                user.SetPreference(PreferenceKind.HideActivity, share ? Array.Empty<string>() : ["true"]);
+                return true;
+            }).ConfigureAwait(false);
+        return saved ? NoContent() : NotFound();
     }
 
     private static bool Shares(User user) => user.GetPreference(PreferenceKind.HideActivity).Length == 0;

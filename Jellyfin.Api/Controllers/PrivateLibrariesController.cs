@@ -186,13 +186,12 @@ public class PrivateLibrariesController : BaseJellyfinApiController
             return BadRequest("Only libraries can be made private.");
         }
 
-        var updated = PrivateLibrariesHelper.Add(PrivateLibraryAccess.GetPrivateLibraryIds(user), libraryId);
-        if (updated is null)
+        // The PIN is looked at again, as it could have been removed just now.
+        var saved = await Change(user, u => GetStoredPin(u) is null ? null : PrivateLibrariesHelper.Add(PrivateLibraryAccess.GetPrivateLibraryIds(u), libraryId)).ConfigureAwait(false);
+        if (!saved)
         {
             return BadRequest("Too many private libraries.");
         }
-
-        await Save(user, updated).ConfigureAwait(false);
 
         // Hide it right away, even if the libraries were showing.
         PrivateLibraryAccess.Lock(user.Id);
@@ -227,7 +226,7 @@ public class PrivateLibrariesController : BaseJellyfinApiController
             return refused;
         }
 
-        await Save(user, PrivateLibrariesHelper.Remove(PrivateLibraryAccess.GetPrivateLibraryIds(user), libraryId)).ConfigureAwait(false);
+        await Change(user, u => PrivateLibrariesHelper.Remove(PrivateLibraryAccess.GetPrivateLibraryIds(u), libraryId)).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -247,11 +246,20 @@ public class PrivateLibrariesController : BaseJellyfinApiController
 
     private User? GetUser() => _userManager.GetUserById(User.GetUserId());
 
-    private async Task Save(User user, IEnumerable<Guid> ids)
-    {
-        user.SetPreference(PreferenceKind.PrivateLibraries, ids.Select(id => id.ToString("N")).ToArray());
-        await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-    }
+    private Task<bool> Change(User user, Func<User, Guid[]?> change)
+        => _userManager.ChangeUserAsync(
+            user.Id,
+            u =>
+            {
+                var updated = change(u);
+                if (updated is null)
+                {
+                    return false;
+                }
+
+                u.SetPreference(PreferenceKind.PrivateLibraries, updated.Select(id => id.ToString("N")).ToArray());
+                return true;
+            });
 
     /// <summary>
     /// Checks the PIN. Returns the response to send when it is not accepted, or null to go on.

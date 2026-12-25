@@ -17,6 +17,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
 using Jellyfin.Extensions.Json;
 using Jellyfin.Extensions.Json.Converters;
+using Jellyfin.MediaEncoding.Keyframes.Matroska;
 using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
@@ -907,6 +908,26 @@ namespace MediaBrowser.MediaEncoding.Encoder
             var options = allowHwAccel ? _configurationManager.GetEncodingOptions() : new EncodingOptions();
             threads ??= _threads;
 
+            // Force the video stream, otherwise ffmpeg may pick a cover image.
+            var streamIndex = EncodingHelper.FindIndex(mediaSource.MediaStreams, imageStream);
+            if (streamIndex < 0)
+            {
+                throw new InvalidOperationException($"Unable to locate requested stream {imageStream.Title}");
+            }
+
+            using var keyframes = enableKeyFrameOnlyExtraction ? MatroskaKeyframeSource.TryOpen(inputFile, streamIndex, interval) : null;
+            if (keyframes is { IsSparse: true })
+            {
+                _logger.LogInformation("Reading {InputFile} in full, its key frames are too far apart", inputFile);
+                enableKeyFrameOnlyExtraction = false;
+            }
+
+            // Leaving out the other frames makes ffmpeg give many of these back in the wrong order, see HevcKeyframeRewriter
+            if (keyframes is null && string.Equals(imageStream.Codec, "hevc", StringComparison.OrdinalIgnoreCase))
+            {
+                enableKeyFrameOnlyExtraction = false;
+            }
+
             if (allowHwAccel && enableKeyFrameOnlyExtraction)
             {
                 var hardwareAccelerationType = options.HardwareAccelerationType;
@@ -979,13 +1000,6 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 inputArg = "-hwaccel_flags +low_priority " + inputArg;
             }
 
-            // Force the video stream, otherwise ffmpeg may pick a cover image.
-            var streamIndex = EncodingHelper.FindIndex(mediaSource.MediaStreams, imageStream);
-            if (streamIndex < 0)
-            {
-                throw new InvalidOperationException($"Unable to locate requested stream {imageStream.Title}");
-            }
-
             inputArg += " -map 0:" + streamIndex;
 
             var filterParam = encodingHelper.GetVideoProcessingFilterParam(jobState, options, vidEncoder).Trim();
@@ -1013,9 +1027,42 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
             }
 
+            if (enableKeyFrameOnlyExtraction && keyframes is not null)
+            {
+                try
+                {
+                    var directory = await ExtractVideoImagesOnIntervalInternal(
+                        "-skip_frame nokey " + inputArg.Replace(GetInputPathArgument(jobState), "pipe:0", StringComparison.Ordinal),
+                        filterParam,
+                        vidEncoder,
+                        threads,
+                        qualityScale,
+                        priority,
+                        cancellationToken,
+                        keyframes).ConfigureAwait(false);
+                    if (HasEnoughImages(_fileSystem.GetFilePaths(directory).Count(), mediaSource.RunTimeTicks, interval))
+                    {
+                        return directory;
+                    }
+
+                    Directory.Delete(directory, true);
+                    _logger.LogWarning("Not enough images from the indexed key frames, will read the whole file. Input: {InputFile}", inputFile);
+                }
+                catch (FfmpegException ex)
+                {
+                    _logger.LogWarning(ex, "Reading the indexed key frames failed, will read the whole file. Input: {InputFile}", inputFile);
+                }
+            }
+
+            if (enableKeyFrameOnlyExtraction && keyframes is not null && string.Equals(imageStream.Codec, "hevc", StringComparison.OrdinalIgnoreCase))
+            {
+                return await ExtractImagesOnInterval(
+                    inputFile, container, mediaSource, imageStream, maxWidth, interval, allowHwAccel, enableHwEncoding, threads, qualityScale, priority, false, encodingHelper, cancellationToken).ConfigureAwait(false);
+            }
+
             try
             {
-                return await ExtractVideoImagesOnIntervalInternal(
+                var directory = await ExtractVideoImagesOnIntervalInternal(
                     (enableKeyFrameOnlyExtraction ? "-skip_frame nokey " : string.Empty) + inputArg,
                     filterParam,
                     vidEncoder,
@@ -1023,6 +1070,15 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     qualityScale,
                     priority,
                     cancellationToken).ConfigureAwait(false);
+
+                var imageCount = _fileSystem.GetFilePaths(directory).Count();
+                if (!enableKeyFrameOnlyExtraction || HasEnoughImages(imageCount, mediaSource.RunTimeTicks, interval))
+                {
+                    return directory;
+                }
+
+                Directory.Delete(directory, true);
+                _logger.LogWarning("Only {Count} images found from the key frames, will attempt standard way. Input: {InputFile}", imageCount, inputFile);
             }
             catch (FfmpegException ex)
             {
@@ -1037,6 +1093,10 @@ namespace MediaBrowser.MediaEncoding.Encoder
             return await ExtractVideoImagesOnIntervalInternal(inputArg, filterParam, vidEncoder, threads, qualityScale, priority, cancellationToken).ConfigureAwait(false);
         }
 
+        // Every image stands for one interval, so with some missing the rest would show the wrong moment
+        internal static bool HasEnoughImages(int count, long? runTimeTicks, TimeSpan interval)
+            => runTimeTicks is null || count >= (0.95 * (runTimeTicks.Value / interval.Ticks)) - 1;
+
         private async Task<string> ExtractVideoImagesOnIntervalInternal(
             string inputArg,
             string filterParam,
@@ -1044,7 +1104,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
             int? outputThreads,
             int? qualityScale,
             ProcessPriorityClass? priority,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            MatroskaKeyframeSource keyframes = null)
         {
             if (string.IsNullOrWhiteSpace(inputArg))
             {
@@ -1107,6 +1168,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     Arguments = args,
                     WindowStyle = ProcessWindowStyle.Hidden,
                     ErrorDialog = false,
+                    RedirectStandardInput = keyframes is not null,
                 },
                 EnableRaisingEvents = true
             };
@@ -1138,6 +1200,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     // Need to give ffmpeg enough time to make all the thumbnails, which could be a while,
                     // but we still need to detect if the process hangs.
                     // Making the assumption that as long as new jpegs are showing up, everything is good.
+
+                    var feeding = keyframes is null ? Task.FromResult(true) : Task.Run(() => FeedKeyframes(keyframes, process, cancellationToken), CancellationToken.None);
 
                     bool isResponsive = true;
                     int lastCount = 0;
@@ -1174,6 +1238,10 @@ namespace MediaBrowser.MediaEncoding.Encoder
                         _logger.LogInformation("Stopping trickplay extraction.");
                         StopProcess(processWrapper, 1000);
                     }
+
+                    // The process is gone by now, so this does not wait on it any more. Without all the frames, ffmpeg
+                    // takes what it got for the whole video.
+                    ranToCompletion &= await feeding.ConfigureAwait(false);
                 }
 
                 if (!ranToCompletion || processWrapper.ExitCode != 0)
@@ -1193,6 +1261,21 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
 
                 return targetDirectory;
+            }
+        }
+
+        private bool FeedKeyframes(MatroskaKeyframeSource keyframes, Process process, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var input = process.StandardInput.BaseStream;
+                keyframes.CopyTo(input, cancellationToken);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or OperationCanceledException or ObjectDisposedException)
+            {
+                _logger.LogDebug(ex, "Stopped reading key frames");
+                return false;
             }
         }
 

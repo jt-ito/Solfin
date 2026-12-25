@@ -260,6 +260,31 @@ namespace Jellyfin.Server.Implementations.Users
             }
         }
 
+        /// <inheritdoc/>
+        public async Task<bool> ChangeUserAsync(Guid userId, Func<User, bool> change)
+        {
+            ArgumentNullException.ThrowIfNull(change);
+
+            using (await _userLock.LockAsync(userId).ConfigureAwait(false))
+            {
+                var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
+                await using (dbContext.ConfigureAwait(false))
+                {
+                    var user = await UserQuery(dbContext)
+                        .AsTracking()
+                        .FirstOrDefaultAsync(u => u.Id == userId)
+                        .ConfigureAwait(false);
+                    if (user is null || !change(user))
+                    {
+                        return false;
+                    }
+
+                    await dbContext.SaveChangesAsync().ConfigureAwait(false);
+                    return true;
+                }
+            }
+        }
+
         private static void SyncPermissions(User dbUser, ICollection<Permission> source)
         {
             var incoming = new Dictionary<PermissionKind, bool>();

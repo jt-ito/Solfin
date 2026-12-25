@@ -36,6 +36,7 @@ namespace Jellyfin.Api.Controllers;
 /// The videos controller.
 /// </summary>
 [Tags("Video")]
+[BlockLockedMedia]
 public class VideosController : BaseJellyfinApiController
 {
     private readonly ILibraryManager _libraryManager;

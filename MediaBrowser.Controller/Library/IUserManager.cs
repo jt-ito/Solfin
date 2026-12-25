@@ -81,6 +81,15 @@ namespace MediaBrowser.Controller.Library
         Task UpdateUserAsync(User user);
 
         /// <summary>
+        /// Changes a freshly loaded user while no one else can. Use this for a change that depends on what is stored,
+        /// such as adding to a list: two of those at the same moment would overwrite each other with <see cref="UpdateUserAsync(User)"/>.
+        /// </summary>
+        /// <param name="userId">The user's id.</param>
+        /// <param name="change">Changes the user. Returns false to save nothing.</param>
+        /// <returns>Whether the change was saved. False too when the user doesn't exist.</returns>
+        Task<bool> ChangeUserAsync(Guid userId, Func<User, bool> change);
+
+        /// <summary>
         /// Creates a user with the specified name.
         /// </summary>
         /// <param name="name">The name of the new user.</param>

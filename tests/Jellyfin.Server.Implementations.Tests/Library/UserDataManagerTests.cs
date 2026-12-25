@@ -11,6 +11,7 @@ using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -319,6 +320,18 @@ public sealed class UserDataManagerTests : IDisposable
         var data = new UserItemData { Key = "key" };
 
         Assert.Equal(expected, _userDataManager.UpdatePlayState(episode, data, episode.RunTimeTicks * percent / 100));
+        Assert.Equal(expected, data.Played);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(5, true)]
+    public void UpdatePlayState_UnknownRuntime_IsOnlyPlayedWhenSomethingPlayed(int seconds, bool expected)
+    {
+        var movie = new Movie { Id = Guid.NewGuid() };
+        var data = new UserItemData { Key = "key" };
+
+        Assert.Equal(expected, _userDataManager.UpdatePlayState(movie, data, TimeSpan.FromSeconds(seconds).Ticks));
         Assert.Equal(expected, data.Played);
     }
 }

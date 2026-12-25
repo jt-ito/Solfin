@@ -122,6 +122,24 @@ public sealed class UserManagerUpdateUserTests : IDisposable
     }
 
     [Fact]
+    public async Task ChangeUserAsync_ManyAtOnce_KeepsEveryChange()
+    {
+        var user = await _userManager.CreateUserAsync("busyuser");
+
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => Task.Run(() => _userManager.ChangeUserAsync(
+            user.Id,
+            u =>
+            {
+                u.SetPreference(PreferenceKind.Bookmarks, [.. u.GetPreference(PreferenceKind.Bookmarks), $"mark{i}"]);
+                return true;
+            }))));
+
+        Assert.Equal(20, _userManager.GetUserById(user.Id)!.GetPreference(PreferenceKind.Bookmarks).Length);
+        Assert.False(await _userManager.ChangeUserAsync(user.Id, _ => false));
+        Assert.False(await _userManager.ChangeUserAsync(Guid.NewGuid(), _ => true));
+    }
+
+    [Fact]
     public async Task UpdatePolicyAsync_RaisesOnUserUpdated()
     {
         var user = await _userManager.CreateUserAsync("policyeventuser");
