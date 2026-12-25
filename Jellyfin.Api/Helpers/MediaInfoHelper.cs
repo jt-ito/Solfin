@@ -364,6 +364,12 @@ public class MediaInfoHelper
                 item.Id,
                 mediaSource.Id,
                 attachment.Index);
+
+            // Fonts are fetched by the player with nothing but the address it was given
+            if (_serverConfigurationManager.Configuration.RequireSignInForMedia)
+            {
+                attachment.DeliveryUrl += "?ApiKey=" + claimsPrincipal.GetToken();
+            }
         }
     }
 

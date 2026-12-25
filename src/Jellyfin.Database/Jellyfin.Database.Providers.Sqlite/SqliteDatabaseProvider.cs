@@ -324,13 +324,9 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
         var backupFolder = Path.Combine(_applicationPaths.DataPath, BackupFolderName);
         Directory.CreateDirectory(backupFolder);
 
-        if (DbContextFactory is not null && File.Exists(path))
+        if (!File.Exists(path))
         {
-            var context = await DbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-            await using (context.ConfigureAwait(false))
-            {
-                await context.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE)", cancellationToken).ConfigureAwait(false);
-            }
+            throw new FileNotFoundException("There is no database to back up.", path);
         }
 
         var key = DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
@@ -341,7 +337,18 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
             backupFile = Path.Combine(backupFolder, $"{key}_jellyfin.db");
         }
 
-        File.Copy(path, backupFile);
+        // Never File.Copy an open database: on Linux, closing that handle drops the locks SQLite holds on the file, and
+        // the database can then be corrupted. The online backup reads through a connection, write-ahead log included.
+        var source = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupFile, Pooling = false }.ToString());
+        await using (source.ConfigureAwait(false))
+        await using (target.ConfigureAwait(false))
+        {
+            await source.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await target.OpenAsync(cancellationToken).ConfigureAwait(false);
+            source.BackupDatabase(target);
+        }
+
         return key;
     }
 

@@ -15,7 +15,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         {
             if (protocol != MediaProtocol.File)
             {
-                return string.Format(CultureInfo.InvariantCulture, "\"{0}\"", inputFile);
+                return string.Format(CultureInfo.InvariantCulture, "\"{0}\"", inputFile.EscapeProcessArgument());
             }
 
             return GetFileInputArgument(inputFile, inputPrefix);
@@ -25,7 +25,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         {
             if (protocol != MediaProtocol.File)
             {
-                return string.Format(CultureInfo.InvariantCulture, "\"{0}\"", inputFiles[0]);
+                return string.Format(CultureInfo.InvariantCulture, "\"{0}\"", inputFiles[0].EscapeProcessArgument());
             }
 
             return GetConcatInputArgument(inputFiles, inputPrefix);
@@ -60,12 +60,12 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// <returns>System.String.</returns>
         private static string GetFileInputArgument(string path, string inputPrefix)
         {
+            path = path.EscapeProcessArgument();
+
             if (path.Contains("://", StringComparison.Ordinal))
             {
                 return string.Format(CultureInfo.InvariantCulture, "\"{0}\"", path);
             }
-
-            path = path.EscapeProcessArgument();
 
             return string.Format(CultureInfo.InvariantCulture, "{1}:\"{0}\"", path, inputPrefix);
         }

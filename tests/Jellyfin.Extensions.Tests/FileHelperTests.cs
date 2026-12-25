@@ -20,4 +20,23 @@ public static class FileHelperTests
 
         File.Delete(path);
     }
+
+    [Fact]
+    public static void WriteAllBytesSafely_ReplacesContentsAndLeavesNothingBehind()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Join(directory.FullName, "config.xml");
+            FileHelper.WriteAllBytesSafely(path, "a long first version"u8);
+            FileHelper.WriteAllBytesSafely(path, "short"u8);
+
+            Assert.Equal("short", File.ReadAllText(path));
+            Assert.Equal([path], Directory.GetFiles(directory.FullName));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
 }

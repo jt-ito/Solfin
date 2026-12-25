@@ -315,6 +315,7 @@ public class VideosController : BaseJellyfinApiController
     [HttpHead("{itemId}/stream", Name = "HeadVideoStream")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesVideoFile]
+    [RequireSignInForMedia]
     public async Task<ActionResult> GetVideoStream(
         [FromRoute, Required] Guid itemId,
         [FromQuery][RegularExpression(EncodingHelper.ContainerValidationRegexStr)] string? container,
@@ -553,6 +554,7 @@ public class VideosController : BaseJellyfinApiController
     [HttpHead("{itemId}/stream.{container}", Name = "HeadVideoStreamByContainer")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesVideoFile]
+    [RequireSignInForMedia]
     public Task<ActionResult> GetVideoStreamByContainer(
         [FromRoute, Required] Guid itemId,
         [FromRoute, Required][RegularExpression(EncodingHelper.ContainerValidationRegexStr)] string container,

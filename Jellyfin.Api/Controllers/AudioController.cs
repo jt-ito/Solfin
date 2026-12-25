@@ -89,6 +89,7 @@ public class AudioController : BaseJellyfinApiController
     [HttpHead("{itemId}/stream", Name = "HeadAudioStream")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesAudioFile]
+    [RequireSignInForMedia]
     public async Task<ActionResult> GetAudioStream(
         [FromRoute, Required] Guid itemId,
         [FromQuery][RegularExpression(EncodingHelper.ContainerValidationRegexStr)] string? container,
@@ -253,6 +254,7 @@ public class AudioController : BaseJellyfinApiController
     [HttpHead("{itemId}/stream.{container}", Name = "HeadAudioStreamByContainer")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesAudioFile]
+    [RequireSignInForMedia]
     public async Task<ActionResult> GetAudioStreamByContainer(
         [FromRoute, Required] Guid itemId,
         [FromRoute, Required][RegularExpression(EncodingHelper.ContainerValidationRegexStr)] string container,

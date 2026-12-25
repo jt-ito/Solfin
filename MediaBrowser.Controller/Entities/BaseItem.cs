@@ -977,7 +977,14 @@ namespace MediaBrowser.Controller.Entities
         public static string GetItemByNameFolderName(string name)
         {
             // Trim the period at the end because windows will have a hard time with that
-            var validName = FileSystem.GetValidFilename(name).Trim().TrimEnd('.');
+            var validName = FileSystem.GetValidFilename(name).Trim().TrimEnd('.').TrimEnd();
+
+            // A name made of nothing but such characters would resolve to the folder that holds every
+            // other entity, and deleting this one would then delete all of them.
+            if (validName.Length == 0)
+            {
+                return name.GetMD5().ToString("N", CultureInfo.InvariantCulture);
+            }
 
             // Most Linux filesystems cap a path component at 255 bytes, so a name past that cannot be
             // turned into a folder at all - and an entity with no folder can never be created, which

@@ -414,6 +414,39 @@ namespace MediaBrowser.Controller.Entities
             return true;
         }
 
+        /// <summary>
+        /// Gives a file that takes the place of a removed one, such as a quality upgrade, the date the original was added.
+        /// </summary>
+        /// <param name="newItems">The items about to be created.</param>
+        /// <param name="removedItems">The items that are gone.</param>
+        internal static void KeepDateAdded(IReadOnlyList<BaseItem> newItems, IReadOnlyList<BaseItem> removedItems)
+        {
+            if (removedItems.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var newItem in newItems.OfType<Video>())
+            {
+                // The number is normally only read from the file name when the metadata is refreshed
+                if (newItem is Episode { IndexNumber: null } episode)
+                {
+                    LibraryManager.FillMissingEpisodeNumbersFromPath(episode, false);
+                }
+
+                var replaced = removedItems.FirstOrDefault(old => old.GetType() == newItem.GetType()
+                    && string.Equals(System.IO.Path.GetDirectoryName(old.Path), System.IO.Path.GetDirectoryName(newItem.Path), StringComparison.Ordinal)
+                    && (newItem is Episode
+                        ? newItem.IndexNumber.HasValue && old.IndexNumber == newItem.IndexNumber && old.ParentIndexNumber == newItem.ParentIndexNumber
+                        : old is Video oldVideo && !oldVideo.IsInMixedFolder && !newItem.IsInMixedFolder));
+
+                if (replaced is not null && replaced.DateCreated > DateTime.MinValue)
+                {
+                    newItem.DateCreated = replaced.DateCreated;
+                }
+            }
+        }
+
         private async Task ValidateChildrenInternal2(IProgress<double> progress, bool recursive, bool refreshChildMetadata, bool allowRemoveRoot, MetadataRefreshOptions refreshOptions, IDirectoryService directoryService, CancellationToken cancellationToken)
         {
             if (!IsLibraryFolderAccessible(directoryService, this, allowRemoveRoot))
@@ -616,6 +649,11 @@ namespace MediaBrowser.Controller.Entities
 
                 if (newItems.Count > 0)
                 {
+                    if (!ConfigurationManager.GetMetadataConfiguration().UseFileCreationTimeForDateAdded)
+                    {
+                        KeepDateAdded(newItems, actuallyRemoved);
+                    }
+
                     using (ScanTimings.Measure(ScanStage.CreateItems))
                     {
                         LibraryManager.CreateItems(newItems, this, cancellationToken);
@@ -2088,7 +2126,8 @@ namespace MediaBrowser.Controller.Entities
                     }
                     else
                     {
-                        dto.Played = true;
+                        // Nothing to watch is not the same as watched: there is no way for the user to clear it.
+                        dto.Played = false;
                     }
                 }
             }

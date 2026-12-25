@@ -96,7 +96,13 @@ public class UserController : BaseJellyfinApiController
         [FromQuery] bool? isDisabled)
     {
         var users = Get(isHidden, isDisabled, false, false);
-        return Ok(users);
+        if (User.IsInRole(UserRoles.Administrator))
+        {
+            return Ok(users);
+        }
+
+        var self = User.GetUserId();
+        return Ok(users.Select(u => u.Id.Equals(self) ? u : NameAndPictureOnly(u)));
     }
 
     /// <summary>
@@ -138,8 +144,18 @@ public class UserController : BaseJellyfinApiController
         }
 
         var result = _userManager.GetUserDto(user, HttpContext.GetNormalizedRemoteIP().ToString());
-        return result;
+        return User.IsInRole(UserRoles.Administrator) || userId.Equals(User.GetUserId()) ? result : NameAndPictureOnly(result);
     }
+
+    // What one user needs to know about another: enough to pick them from a list
+    private static UserDto NameAndPictureOnly(UserDto user) => new()
+    {
+        Id = user.Id,
+        Name = user.Name,
+        ServerId = user.ServerId,
+        PrimaryImageTag = user.PrimaryImageTag,
+        PrimaryImageAspectRatio = user.PrimaryImageAspectRatio
+    };
 
     /// <summary>
     /// Deletes a user.

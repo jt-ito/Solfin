@@ -83,7 +83,7 @@ namespace MediaBrowser.MediaEncoding.Attachments
                 throw new ResourceNotFoundException($"MediaSource {mediaSourceId} has no attachment with stream index {attachmentStreamIndex}");
             }
 
-            if (string.Equals(mediaAttachment.Codec, "mjpeg", StringComparison.OrdinalIgnoreCase))
+            if (IsEmbeddedImage(mediaAttachment))
             {
                 throw new ResourceNotFoundException($"Attachment with stream index {attachmentStreamIndex} can't be extracted for MediaSource {mediaSourceId}");
             }
@@ -142,7 +142,7 @@ namespace MediaBrowser.MediaEncoding.Attachments
                 var missingPaths = new List<string>();
                 foreach (var attachment in mediaSource.MediaAttachments)
                 {
-                    if (string.Equals(attachment.Codec, "mjpeg", StringComparison.OrdinalIgnoreCase))
+                    if (IsEmbeddedImage(attachment))
                     {
                         continue;
                     }
@@ -272,7 +272,7 @@ namespace MediaBrowser.MediaEncoding.Attachments
             {
                 var directory = Directory.CreateDirectory(outputFolder);
                 var fileNames = directory.GetFiles("*", SearchOption.TopDirectoryOnly).Select(f => f.Name).ToHashSet();
-                var missingFiles = mediaSource.MediaAttachments.Where(a => a.FileName is not null && !fileNames.Contains(a.FileName) && !string.Equals(a.Codec, "mjpeg", StringComparison.OrdinalIgnoreCase));
+                var missingFiles = mediaSource.MediaAttachments.Where(a => a.FileName is not null && !fileNames.Contains(a.FileName) && !IsEmbeddedImage(a));
                 if (!missingFiles.Any())
                 {
                     // Skip extraction if all files already exist
@@ -518,6 +518,10 @@ namespace MediaBrowser.MediaEncoding.Attachments
 
             _logger.LogInformation("ffmpeg attachment extraction completed for {InputPath} to {OutputPath}", inputPath, outputPath);
         }
+
+        // ffmpeg presents these as an attached picture, a video stream, which -dump_attachment cannot write.
+        private static bool IsEmbeddedImage(MediaAttachment attachment)
+            => attachment.Codec?.ToLowerInvariant() is "mjpeg" or "png" or "gif" or "tiff";
 
         /// <inheritdoc />
         public void Dispose()

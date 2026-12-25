@@ -14,6 +14,8 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -28,8 +30,18 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
     private readonly IRecordingsManager? _previousRecordingsManager;
     private readonly Guid _userId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
+    private readonly FailOnceInterceptor _failOnce;
+
     public ItemPersistenceOwnedRowTests()
+        : this(new FailOnceInterceptor())
     {
+    }
+
+    private ItemPersistenceOwnedRowTests(FailOnceInterceptor failOnce)
+        : base(failOnce)
+    {
+        _failOnce = failOnce;
+
         // BaseItem resolves these through process-wide statics; restored in Dispose.
         _previousLibraryManager = BaseItem.LibraryManager;
         _previousConfigurationManager = BaseItem.ConfigurationManager;
@@ -59,6 +71,19 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
         BaseItem.ConfigurationManager = _previousConfigurationManager!;
         Video.RecordingsManager = _previousRecordingsManager!;
         base.Dispose(disposing);
+    }
+
+    [Fact]
+    public void SaveItems_AnotherSaveWasFirst_TriesAgain()
+    {
+        var id = Guid.Parse("bbbbbbbb-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        _failOnce.Armed = true;
+
+        _service.SaveItems([CreateBook(id, new() { ["Imdb"] = "tt0001" }, [])], CancellationToken.None);
+
+        Assert.False(_failOnce.Armed);
+        using var ctx = CreateDbContext();
+        Assert.Single(ctx.BaseItemProviders, e => e.ItemId.Equals(id));
     }
 
     [Fact]
@@ -273,5 +298,24 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
             PlaybackPositionTicks = positionTicks,
             Played = played
         };
+    }
+
+    /// <summary>
+    /// Fails a save the way a clash with another save of the same item does.
+    /// </summary>
+    private sealed class FailOnceInterceptor : SaveChangesInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+        {
+            if (Armed)
+            {
+                Armed = false;
+                throw new DbUpdateException("duplicate key value violates unique constraint");
+            }
+
+            return result;
+        }
     }
 }

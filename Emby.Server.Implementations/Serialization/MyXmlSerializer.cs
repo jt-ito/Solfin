@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Xml;
 using System.Xml.Serialization;
+using Jellyfin.Extensions;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Serialization;
 
@@ -71,10 +72,9 @@ namespace Emby.Server.Implementations.Serialization
         /// <param name="file">The file.</param>
         public void SerializeToFile(object obj, string file)
         {
-            using (var stream = new FileStream(file, FileMode.Create, FileAccess.Write))
-            {
-                SerializeToStream(obj, stream);
-            }
+            using var stream = new MemoryStream();
+            SerializeToStream(obj, stream);
+            FileHelper.WriteAllBytesSafely(file, stream.GetBuffer().AsSpan(0, (int)stream.Length));
         }
 
         /// <summary>

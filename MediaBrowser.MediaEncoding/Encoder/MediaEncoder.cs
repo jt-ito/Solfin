@@ -52,6 +52,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// </summary>
         internal const int DefaultHdrImageExtractionTimeout = 20000;
 
+        private static readonly TimeSpan _probeTimeout = TimeSpan.FromMinutes(10);
+
         private readonly ILogger<MediaEncoder> _logger;
         private readonly IServerConfigurationManager _configurationManager;
         private readonly IFileSystem _fileSystem;
@@ -549,7 +551,25 @@ namespace MediaBrowser.MediaEncoding.Encoder
             {
                 StartProcess(processWrapper);
                 using var reader = process.StandardOutput;
-                await reader.BaseStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+
+                // Some files make ffprobe hang forever, and a library scan along with it.
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_probeTimeout);
+                try
+                {
+                    await reader.BaseStream.CopyToAsync(memoryStream, timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    StopProcess(processWrapper, 100);
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        throw new FfmpegException("ffprobe did not finish in time.");
+                    }
+
+                    throw;
+                }
+
                 memoryStream.Seek(0, SeekOrigin.Begin);
                 InternalMediaInfoResult result;
                 try

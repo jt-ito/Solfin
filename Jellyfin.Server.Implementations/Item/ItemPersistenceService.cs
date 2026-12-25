@@ -172,7 +172,19 @@ public class ItemPersistenceService : IItemPersistenceService
     /// <inheritdoc />
     public void SaveItems(IReadOnlyList<BaseItemDto> items, CancellationToken cancellationToken)
     {
-        UpdateOrInsertItems(items, cancellationToken);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                UpdateOrInsertItems(items, cancellationToken);
+                return;
+            }
+            catch (DbUpdateException) when (attempt < 3)
+            {
+                // Something else, such as a background refresh, saved the same item or the same new genre at the same
+                // time and was first. Everything was rolled back, and a new try sees the rows that are there now.
+            }
+        }
     }
 
     /// <inheritdoc />

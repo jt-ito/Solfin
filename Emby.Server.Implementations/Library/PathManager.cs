@@ -134,7 +134,9 @@ public class PathManager : IPathManager
         }
 
         paths.Add(GetTrickplayDirectory(item, false));
-        if (!string.IsNullOrEmpty(item.Path))
+
+        // Trickplay saved next to the media belongs to the media: removing a library leaves both where they are.
+        if (!string.IsNullOrEmpty(item.Path) && !File.Exists(item.Path) && !Directory.Exists(item.Path))
         {
             paths.Add(GetTrickplayDirectory(item, true));
         }

@@ -72,7 +72,12 @@ public class ExceptionMiddleware
                 || ex is AuthenticationException
                 || ex is FileNotFoundException;
 
-            if (ignoreStackTrace)
+            if (context.RequestAborted.IsCancellationRequested && ex is IOException or OperationCanceledException)
+            {
+                // The client hung up, which every player does when it stops. Nobody reads the response.
+                _logger.LogDebug("Request aborted by the client. URL {Method} {Url}.", context.Request.Method, context.Request.Path);
+            }
+            else if (ignoreStackTrace)
             {
                 _logger.LogError(
                     "Error processing request: {ExceptionMessage}. URL {Method} {Url}.",
@@ -124,6 +129,7 @@ public class ExceptionMiddleware
     {
         return ex switch
         {
+            BadHttpRequestException badRequest => badRequest.StatusCode,
             ArgumentException => StatusCodes.Status400BadRequest,
             AuthenticationException => StatusCodes.Status401Unauthorized,
             SecurityException => StatusCodes.Status403Forbidden,

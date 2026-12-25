@@ -626,6 +626,14 @@ namespace Emby.Server.Implementations.Library
 
         private void DeleteItemPath(BaseItem item, bool isRequiredForDelete, FileSystemMetadata fileSystemInfo)
         {
+            // Items saved under an empty name by older versions point at the folder shared by all entities of their kind.
+            var sharedPath = GetItemByNamePath(item);
+            if (sharedPath is not null && _fileSystem.AreEqual(sharedPath, fileSystemInfo.FullName))
+            {
+                _logger.LogWarning("Not deleting {Path}, it is shared by every item of type {Type}", fileSystemInfo.FullName, item.GetType().Name);
+                return;
+            }
+
             if (Directory.Exists(fileSystemInfo.FullName) || File.Exists(fileSystemInfo.FullName))
             {
                 try
@@ -681,14 +689,8 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
-        private bool IsInternalItem(BaseItem item)
-        {
-            if (!item.IsFileProtocol)
-            {
-                return false;
-            }
-
-            var pathToCheck = item switch
+        private string? GetItemByNamePath(BaseItem item)
+            => item switch
             {
                 Genre => _configurationManager.ApplicationPaths.GenrePath,
                 MusicArtist => _configurationManager.ApplicationPaths.ArtistsPath,
@@ -698,6 +700,15 @@ namespace Emby.Server.Implementations.Library
                 Year => _configurationManager.ApplicationPaths.YearPath,
                 _ => null
             };
+
+        private bool IsInternalItem(BaseItem item)
+        {
+            if (!item.IsFileProtocol)
+            {
+                return false;
+            }
+
+            var pathToCheck = GetItemByNamePath(item);
 
             var itemPath = item.Path;
             if (!string.IsNullOrEmpty(pathToCheck) && !string.IsNullOrEmpty(itemPath))

@@ -9,6 +9,7 @@ using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.EntryPoints
 {
@@ -23,6 +24,7 @@ namespace Emby.Server.Implementations.EntryPoints
         private readonly ISessionManager _sessionManager;
         private readonly IUserDataManager _userDataManager;
         private readonly IUserManager _userManager;
+        private readonly ILogger<UserDataChangeNotifier> _logger;
 
         private readonly Dictionary<Guid, Dictionary<Guid, BaseItem>> _changedItems = [];
         private readonly Lock _syncLock = new();
@@ -36,14 +38,17 @@ namespace Emby.Server.Implementations.EntryPoints
         /// <param name="userDataManager">The <see cref="IUserDataManager"/>.</param>
         /// <param name="sessionManager">The <see cref="ISessionManager"/>.</param>
         /// <param name="userManager">The <see cref="IUserManager"/>.</param>
+        /// <param name="logger">The logger.</param>
         public UserDataChangeNotifier(
             IUserDataManager userDataManager,
             ISessionManager sessionManager,
-            IUserManager userManager)
+            IUserManager userManager,
+            ILogger<UserDataChangeNotifier> logger)
         {
             _userDataManager = userDataManager;
             _sessionManager = sessionManager;
             _userManager = userManager;
+            _logger = logger;
         }
 
         /// <inheritdoc />
@@ -144,11 +149,19 @@ namespace Emby.Server.Implementations.EntryPoints
 
             foreach (var (userId, changedItems) in changes)
             {
-                await _sessionManager.SendMessageToUserSessions(
-                    [userId],
-                    SessionMessageType.UserDataChanged,
-                    () => GetUserDataChangeInfo(userId, changedItems.Values),
-                    default).ConfigureAwait(false);
+                try
+                {
+                    await _sessionManager.SendMessageToUserSessions(
+                        [userId],
+                        SessionMessageType.UserDataChanged,
+                        () => GetUserDataChangeInfo(userId, changedItems.Values),
+                        default).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // Nothing awaits this timer callback, an exception leaving it stops the server.
+                    _logger.LogError(ex, "Error sending user data changes");
+                }
             }
         }
 

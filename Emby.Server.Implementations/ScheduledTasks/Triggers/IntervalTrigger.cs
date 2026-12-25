@@ -48,7 +48,7 @@ public sealed class IntervalTrigger : ITaskTrigger, IDisposable
         }
         else
         {
-            triggerDate = new[] { lastResult.EndTimeUtc, _lastStartDate, now.AddMinutes(1) }.Max().Add(_interval);
+            triggerDate = GetNextRun(lastResult.EndTimeUtc, _lastStartDate, _interval, now);
         }
 
         var dueTime = triggerDate - now;
@@ -60,6 +60,22 @@ public sealed class IntervalTrigger : ITaskTrigger, IDisposable
         }
 
         _timer = new Timer(_ => OnTriggered(), null, dueTime, TimeSpan.FromMilliseconds(-1));
+    }
+
+    /// <summary>
+    /// Gets the time of the next run. A task that is overdue, because the server was off or restarts more often than
+    /// the interval, runs shortly after startup instead of waiting for another full interval.
+    /// </summary>
+    /// <param name="lastEnd">The end of the last run.</param>
+    /// <param name="lastStart">The start of the last run in this process.</param>
+    /// <param name="interval">The interval.</param>
+    /// <param name="now">The current time.</param>
+    /// <returns>The time of the next run.</returns>
+    internal static DateTime GetNextRun(DateTime lastEnd, DateTime lastStart, TimeSpan interval, DateTime now)
+    {
+        var next = (lastEnd > lastStart ? lastEnd : lastStart).Add(interval);
+        var earliest = now.AddMinutes(1);
+        return next > earliest ? next : earliest;
     }
 
     /// <inheritdoc />

@@ -95,7 +95,7 @@ namespace Emby.Server.Implementations.Session
         }
 
         /// <inheritdoc />
-        public Task SendMessage<T>(
+        public async Task SendMessage<T>(
             SessionMessageType name,
             Guid messageId,
             T data,
@@ -115,17 +115,26 @@ namespace Emby.Server.Implementations.Session
 
             if (socket is null)
             {
-                return Task.CompletedTask;
+                return;
             }
 
-            return socket.SendAsync(
-                new OutboundWebSocketMessage<T>
-                {
-                    Data = data,
-                    MessageType = name,
-                    MessageId = messageId
-                },
-                cancellationToken);
+            try
+            {
+                await socket.SendAsync(
+                    new OutboundWebSocketMessage<T>
+                    {
+                        Data = data,
+                        MessageType = name,
+                        MessageId = messageId
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException)
+            {
+                // The client vanished between the check above and the send. Many callers are timers, where an
+                // exception would take the whole server down.
+                _logger.LogDebug(ex, "Could not send {MessageType} to session {Session}, the connection is gone", name, _session.Id);
+            }
         }
 
         /// <inheritdoc />

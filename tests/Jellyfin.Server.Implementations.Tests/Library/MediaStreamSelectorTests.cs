@@ -115,4 +115,16 @@ public class MediaStreamSelectorTests
 
         Assert.Equal(expectedScore, MediaStreamSelector.GetStreamScore(stream, languagePref));
     }
+
+    [Fact]
+    public void GetDefaultAudioStreamIndex_CommentaryInPreferredLanguage_KeepsTheSoundtrack()
+    {
+        var streams = new MediaStream[]
+        {
+            new() { Index = 1, Type = MediaStreamType.Audio, Language = "ger", IsDefault = true },
+            new() { Index = 2, Type = MediaStreamType.Audio, Language = "eng", Title = "Director's Commentary" }
+        };
+
+        Assert.Equal(1, MediaStreamSelector.GetDefaultAudioStreamIndex(streams, ["eng"], false));
+    }
 }

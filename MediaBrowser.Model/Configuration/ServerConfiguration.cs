@@ -282,6 +282,12 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public bool ArchiveOnDeleteEnabled { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether video, audio, subtitle and attachment files are only handed to signed
+    /// in users. Off by default, because some players fetch them without their token.
+    /// </summary>
+    public bool RequireSignInForMedia { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether users can search for and request media through Seerr (Jellyseerr or Overseerr).
     /// </summary>
     public bool SeerrEnabled { get; set; } = true;

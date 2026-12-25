@@ -13,7 +13,11 @@ namespace Emby.Server.Implementations.Library
     {
         public static int? GetDefaultAudioStreamIndex(IReadOnlyList<MediaStream> streams, IReadOnlyList<string> preferredLanguages, bool preferDefaultTrack)
         {
-            var sortedStreams = GetSortedStreams(streams, MediaStreamType.Audio, preferredLanguages).ToList();
+            // A commentary in the preferred language is no substitute for the film's own soundtrack.
+            // ponytail: goes by the title, the commentary flag of the file is not stored; add a column if untitled ones matter
+            var sortedStreams = GetSortedStreams(streams, MediaStreamType.Audio, preferredLanguages)
+                .OrderBy(i => i.Title is not null && i.Title.Contains("commentary", StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
             if (preferDefaultTrack)
             {

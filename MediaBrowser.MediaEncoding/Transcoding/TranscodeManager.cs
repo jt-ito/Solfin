@@ -740,7 +740,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             return;
         }
 
-        foreach (var file in _fileSystem.GetFilePaths(path, true))
+        foreach (var file in _fileSystem.GetFilePaths(path, true).Where(EncodingConfigurationExtensions.IsTranscodeFile))
         {
             try
             {

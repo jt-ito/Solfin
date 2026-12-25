@@ -1170,5 +1170,21 @@ namespace Jellyfin.Naming.Tests.Video
             Assert.Equal(3, result.Count);
             Assert.All(result, r => Assert.Empty(r.AlternateVersions));
         }
+
+        [Fact]
+        public void TestMultiVersionEpisodeRangeIsNoVersionOfItsFirstEpisode()
+        {
+            var files = new[]
+            {
+                "/TV/Show/Season 1/show.s01e01.1080p.mkv",
+                "/TV/Show/Season 1/show.s01e01e02.1080p.mkv"
+            };
+
+            var result = _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
+
+            Assert.Equal(2, result.Count);
+        }
     }
 }

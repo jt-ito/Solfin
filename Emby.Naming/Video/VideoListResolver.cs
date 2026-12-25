@@ -252,7 +252,7 @@ namespace Emby.Naming.Video
         {
             // Optimistic expressions are guesses, so they are not consulted here: merging is destructive,
             // a file collapsed into the alternate versions of another one is no longer an episode of its own.
-            var episodeResult = _episodePathParser.Parse(path, false, isOptimistic: false, fillExtendedInfo: false);
+            var episodeResult = _episodePathParser.Parse(path, false, isOptimistic: false, fillExtendedInfo: true);
             if (!episodeResult.Success)
             {
                 return null;
@@ -267,7 +267,8 @@ namespace Emby.Naming.Video
             }
 
             return episodeResult.SeasonNumber.HasValue && episodeResult.EpisodeNumber.HasValue
-                ? FormattableString.Invariant($"S{episodeResult.SeasonNumber.Value}E{episodeResult.EpisodeNumber.Value}")
+                // A file that covers several episodes is not another version of the first one
+                ? FormattableString.Invariant($"S{episodeResult.SeasonNumber.Value}E{episodeResult.EpisodeNumber.Value}-{episodeResult.EndingEpisodeNumber ?? episodeResult.EpisodeNumber.Value}")
                 : null;
         }
 

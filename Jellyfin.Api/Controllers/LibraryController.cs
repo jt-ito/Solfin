@@ -11,6 +11,7 @@ using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Api.Models.LibraryDtos;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
@@ -98,6 +99,66 @@ public class LibraryController : BaseJellyfinApiController
         _libraryMonitor = libraryMonitor;
         _logger = logger;
         _serverConfigurationManager = serverConfigurationManager;
+    }
+
+    /// <summary>
+    /// Makes a link to an item's file that can be passed on: it opens that one file, for a day, without a login.
+    /// </summary>
+    /// <param name="itemId">The item id.</param>
+    /// <response code="200">Link made.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>The address of the link, relative to the server.</returns>
+    [HttpPost("Items/{itemId}/ShareLink")]
+    [Authorize(Policy = Policies.Download)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<string> CreateShareLink([FromRoute, Required] Guid itemId)
+    {
+        var userId = User.GetUserId();
+        var user = userId.IsEmpty() ? null : _userManager.GetUserById(userId);
+        if (user is null || _libraryManager.GetItemById<BaseItem>(itemId, user) is not { } item || !item.CanDownload(user))
+        {
+            return NotFound();
+        }
+
+        var expires = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        return Ok(FormattableString.Invariant(
+            $"/Items/{item.Id:N}/SharedDownload?userId={user.Id:N}&expires={expires}&signature={ShareLinkSigner.Sign(item.Id, user.Id, expires)}"));
+    }
+
+    /// <summary>
+    /// Opens a link made by <see cref="CreateShareLink"/>.
+    /// </summary>
+    /// <param name="itemId">The item id.</param>
+    /// <param name="userId">The user who shared it.</param>
+    /// <param name="expires">When the link runs out.</param>
+    /// <param name="signature">The signature.</param>
+    /// <response code="200">File stream returned.</response>
+    /// <response code="404">The link is wrong, has run out, or the sharer may no longer download the item.</response>
+    /// <returns>The file.</returns>
+    [HttpGet("Items/{itemId}/SharedDownload")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesFile("video/*", "audio/*")]
+    public ActionResult GetSharedDownload(
+        [FromRoute, Required] Guid itemId,
+        [FromQuery, Required] Guid userId,
+        [FromQuery, Required] long expires,
+        [FromQuery, Required] string signature)
+    {
+        if (!ShareLinkSigner.IsValid(itemId, userId, expires, signature)
+            || _userManager.GetUserById(userId) is not { } user
+            || user.HasPermission(PermissionKind.IsDisabled)
+            || !user.HasPermission(PermissionKind.EnableContentDownloading)
+            || _libraryManager.GetItemById<BaseItem>(itemId, user) is not { IsFileProtocol: true } item
+            || !item.CanDownload(user))
+        {
+            return NotFound();
+        }
+
+        var path = FileSystemHelper.ResolveLinkTarget(item.Path, returnFinalTarget: true) is { Exists: true } target ? target.FullName : item.Path;
+        return PhysicalFile(path, MimeTypes.GetMimeType(path), Path.GetFileName(item.Path), true);
     }
 
     /// <summary>

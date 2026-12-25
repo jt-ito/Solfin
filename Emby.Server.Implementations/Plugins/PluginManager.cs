@@ -382,6 +382,11 @@ namespace Emby.Server.Implementations.Plugins
                 _logger.LogWarning(e, "Unable to save plugin manifest due to invalid value. {Path}", path);
                 return false;
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogError(e, "Unable to write plugin manifest. {Path}", path);
+                return false;
+            }
         }
 
         /// <inheritdoc/>
@@ -415,7 +420,7 @@ namespace Emby.Server.Implementations.Plugins
                 TargetAbi = versionInfo.TargetAbi ?? string.Empty,
                 Timestamp = string.IsNullOrEmpty(versionInfo.Timestamp) ? DateTime.MinValue : DateTime.Parse(versionInfo.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal),
                 Version = versionInfo.Version,
-                Status = status == PluginStatus.Disabled ? PluginStatus.Disabled : PluginStatus.Active, // Keep disabled state.
+                Status = status is PluginStatus.Disabled or PluginStatus.Superseded or PluginStatus.Deleted ? status : PluginStatus.Active, // Keep disabled, superseded and pending uninstall states.
                 AutoUpdate = true,
                 ImagePath = imagePath
             };

@@ -70,7 +70,8 @@ public class CustomizationController : BaseJellyfinApiController
                 ["tmdbReviews"] = config.TmdbReviewsEnabled,
                 ["seerr"] = config.SeerrEnabled,
                 ["arr"] = config.ArrEnabled,
-                ["archiveOnDelete"] = config.ArchiveOnDeleteEnabled
+                ["archiveOnDelete"] = config.ArchiveOnDeleteEnabled,
+                ["signInForMedia"] = config.RequireSignInForMedia
             }
         };
     }

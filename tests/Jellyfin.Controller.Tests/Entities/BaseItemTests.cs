@@ -779,4 +779,14 @@ public class BaseItemTests
             throw new IOException("Simulated directory read failure");
         }
     }
+
+    [Theory]
+    [InlineData("...")]
+    [InlineData(". .")]
+    public void GetItemByNameFolderName_NothingLeftOfTheName_IsNotTheParentFolder(string name)
+    {
+        SetupPassThroughFileSystem();
+
+        Assert.NotEmpty(BaseItem.GetItemByNameFolderName(name));
+    }
 }

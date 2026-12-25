@@ -61,7 +61,7 @@ public class UserDataChangeNotifierTests
     }
 
     private UserDataChangeNotifier CreateNotifier()
-        => new(_userDataManager.Object, _sessionManager.Object, _userManager.Object);
+        => new(_userDataManager.Object, _sessionManager.Object, _userManager.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserDataChangeNotifier>.Instance);
 
     // A folder needs none of BaseItem's static services, and PlaybackProgress is the one reason the
     // notifier ignores outright.

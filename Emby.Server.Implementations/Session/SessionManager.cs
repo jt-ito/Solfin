@@ -51,6 +51,7 @@ namespace Emby.Server.Implementations.Session
         private readonly IUserDataManager _userDataManager;
         private readonly IServerConfigurationManager _config;
         private readonly ILogger<SessionManager> _logger;
+        private readonly SemaphoreSlim _tokenLock = new(1, 1);
         private readonly IEventManager _eventManager;
         private readonly ILibraryManager _libraryManager;
         private readonly IUserManager _userManager;
@@ -328,7 +329,7 @@ namespace Emby.Server.Implementations.Session
 
             if (_activeLiveStreamSessions.TryGetValue(liveStreamId, out var activeSessionMappings))
             {
-                if (activeSessionMappings.TryRemove(sessionIdOrPlaySessionId, out var correspondingId))
+                if (!string.IsNullOrEmpty(sessionIdOrPlaySessionId) && activeSessionMappings.TryRemove(sessionIdOrPlaySessionId, out var correspondingId))
                 {
                     if (!string.IsNullOrEmpty(correspondingId))
                     {
@@ -1732,11 +1733,19 @@ namespace Emby.Server.Implementations.Session
 
             if (enforcePassword)
             {
-                user = await _userManager.AuthenticateUser(
-                    request.Username,
-                    request.Password,
-                    request.RemoteEndPoint,
-                    true).ConfigureAwait(false);
+                try
+                {
+                    user = await _userManager.AuthenticateUser(
+                        request.Username,
+                        request.Password,
+                        request.RemoteEndPoint,
+                        true).ConfigureAwait(false);
+                }
+                catch (AuthenticationException)
+                {
+                    // An unknown user name throws instead of returning null; both belong in the activity log.
+                    user = null;
+                }
             }
 
             if (user is null)
@@ -1786,12 +1795,36 @@ namespace Emby.Server.Implementations.Session
             // This should be validated above, but if it isn't don't delete all tokens.
             ArgumentException.ThrowIfNullOrEmpty(deviceId);
 
+            // Some clients sign in several times at once. Each sign-in used to revoke the token the previous one had just
+            // been given, so they are handled one by one and share the token that was created moments ago.
+            await _tokenLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                return await GetAuthorizationTokenLocked(user, deviceId, app, appVersion, deviceName).ConfigureAwait(false);
+            }
+            finally
+            {
+                _tokenLock.Release();
+            }
+        }
+
+        private async Task<string> GetAuthorizationTokenLocked(User user, string deviceId, string app, string appVersion, string deviceName)
+        {
             var existing = _deviceManager.GetDevices(
                 new DeviceQuery
                 {
                     DeviceId = deviceId,
                     UserId = user.Id
                 }).Items;
+
+            var recent = existing.FirstOrDefault(d => d.DateCreated > DateTime.UtcNow.AddSeconds(-10)
+                && string.Equals(d.AppName, app, StringComparison.Ordinal)
+                && string.Equals(d.AppVersion, appVersion, StringComparison.Ordinal)
+                && string.Equals(d.DeviceName, deviceName, StringComparison.Ordinal));
+            if (recent is not null)
+            {
+                return recent.AccessToken;
+            }
 
             foreach (var auth in existing)
             {
@@ -1837,7 +1870,7 @@ namespace Emby.Server.Implementations.Session
         {
             CheckDisposed();
 
-            _logger.LogInformation("Logging out access token {0}", device.AccessToken);
+            _logger.LogInformation("Logging out device {DeviceName} ({DeviceId})", device.DeviceName, device.DeviceId);
 
             await _deviceManager.DeleteDevice(device).ConfigureAwait(false);
 

@@ -63,6 +63,14 @@ internal class MigrateRatingLevels : IDatabaseMigrationRoutine
             }
         }
 
+        // Seasons and episodes without a rating of their own inherit the one of their series. Without this,
+        // users with a parental limit see them until the next library scan puts the rating back.
+        context.BaseItems
+            .Where(e => (e.OfficialRating == null || e.OfficialRating == string.Empty) && e.SeriesId.HasValue)
+            .ExecuteUpdate(f => f
+                .SetProperty(e => e.InheritedParentalRatingValue, e => context.BaseItems.Where(s => s.Id.Equals(e.SeriesId!.Value)).Select(s => s.InheritedParentalRatingValue).FirstOrDefault())
+                .SetProperty(e => e.InheritedParentalRatingSubValue, e => context.BaseItems.Where(s => s.Id.Equals(e.SeriesId!.Value)).Select(s => s.InheritedParentalRatingSubValue).FirstOrDefault()));
+
         transaction.Commit();
     }
 }

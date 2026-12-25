@@ -22,6 +22,21 @@ namespace Jellyfin.Server.Migrations.Routines;
 [JellyfinMigrationBackup(JellyfinDb = true)]
 public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
 {
+    private const string VideoType = "MediaBrowser.Controller.Entities.Video";
+    private const string FolderType = "MediaBrowser.Controller.Entities.Folder";
+    private const string SeriesType = "MediaBrowser.Controller.Entities.TV.Series";
+
+    private static readonly string[] DuplicateCandidateTypes =
+    [
+        VideoType,
+        FolderType,
+        SeriesType,
+        "MediaBrowser.Controller.Entities.Movies.Movie",
+        "MediaBrowser.Controller.Entities.TV.Episode",
+        "MediaBrowser.Controller.Entities.MusicVideo",
+        "MediaBrowser.Controller.Entities.Trailer"
+    ];
+
     private readonly IStartupLogger<FixIncorrectOwnerIdRelationships> _logger;
     private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
     private readonly ILibraryManager _libraryManager;
@@ -46,17 +61,30 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
         _persistenceService = persistenceService;
     }
 
+    // Duplicates only come about between these: a plain video and what it really is, or a folder and its series
+    internal static bool IsSafeToRemove(IEnumerable<string> types, bool includesLibraryFolder, bool othersHoldData)
+    {
+        var distinct = types.Distinct().ToList();
+        return !includesLibraryFolder
+            && !othersHoldData
+            && (distinct.Count == 1
+                || (distinct.Count == 2 && distinct.Contains(VideoType))
+                || (distinct.Count == 2 && distinct.Contains(FolderType) && distinct.Contains(SeriesType)));
+    }
+
     /// <inheritdoc/>
     public async Task PerformAsync(CancellationToken cancellationToken)
     {
         var context = await _dbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            // Step 1: Find and remove duplicate database entries (same Path, different IDs)
-            await RemoveDuplicateItemsAsync(context, cancellationToken).ConfigureAwait(false);
-
-            // Step 2: Clear incorrect OwnerId for video/movie items that are children of other video/movie items
+            // Step 1: Clear incorrect OwnerId for video/movie items that are children of other video/movie items.
+            // Before the duplicates go, so that deleting one cannot take an alternate version with it.
             await ClearIncorrectOwnerIdsAsync(context, cancellationToken).ConfigureAwait(false);
+            context.ChangeTracker.Clear();
+
+            // Step 2: Find and remove duplicate database entries (same Path, different IDs)
+            await RemoveDuplicateItemsAsync(context, cancellationToken).ConfigureAwait(false);
 
             // Step 3: Reassign orphaned extras to correct parents
             await ReassignOrphanedExtrasAsync(context, cancellationToken).ConfigureAwait(false);
@@ -70,7 +98,7 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
     {
         // Find all paths that have duplicate entries
         var duplicatePaths = await context.BaseItems
-            .Where(b => b.Path != null)
+            .Where(b => b.Path != null && b.Path != string.Empty && DuplicateCandidateTypes.Contains(b.Type))
             .GroupBy(b => b.Path)
             .Where(g => g.Count() > 1)
             .Select(g => g.Key)
@@ -84,6 +112,14 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
         }
 
         _logger.LogInformation("Found {Count} paths with duplicate database entries", duplicatePaths.Count);
+
+        // Library folders hang off these two, and must never be taken for a duplicate of something else
+        var rootIds = (await context.BaseItems
+            .Where(b => b.Type == "MediaBrowser.Controller.Entities.AggregateFolder" || b.Type == "MediaBrowser.Controller.Entities.UserRootFolder")
+            .Select(b => b.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false))
+            .ToHashSet();
 
         // Collect all duplicate IDs to delete in one batch
         var allIdsToDelete = new List<Guid>();
@@ -102,12 +138,14 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
 
             // Get all items with this path
             var itemsWithPath = await context.BaseItems
-                .Where(b => b.Path == path)
+                .Where(b => b.Path == path && DuplicateCandidateTypes.Contains(b.Type))
                 .Select(b => new
                 {
                     b.Id,
                     b.Type,
+                    b.ParentId,
                     b.DateCreated,
+                    HasUserData = context.UserData.Any(u => u.ItemId.Equals(b.Id)),
                     HasOwnedExtras = context.BaseItems.Any(c => c.OwnerId.HasValue && c.OwnerId.Value.Equals(b.Id)),
                     HasDirectChildren = context.BaseItems.Any(c => c.ParentId.HasValue && c.ParentId.Value.Equals(b.Id))
                 })
@@ -123,6 +161,7 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
             var itemToKeep = itemsWithPath
                 .OrderByDescending(i => i.HasDirectChildren)
                 .ThenByDescending(i => i.HasOwnedExtras)
+                .ThenByDescending(i => i.HasUserData)
                 .ThenByDescending(i => i.Type != "MediaBrowser.Controller.Entities.Folder")
                 .ThenByDescending(i => i.DateCreated)
                 .First();
@@ -131,7 +170,17 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
                 continue;
             }
 
-            allIdsToDelete.AddRange(itemsWithPath.Where(i => !i.Id.Equals(itemToKeep.Id)).Select(i => i.Id));
+            var others = itemsWithPath.Where(i => !i.Id.Equals(itemToKeep.Id)).ToList();
+            if (!IsSafeToRemove(
+                itemsWithPath.Select(i => i.Type),
+                itemsWithPath.Any(i => i.ParentId.HasValue && rootIds.Contains(i.ParentId.Value)),
+                others.Any(i => i.HasDirectChildren || i.HasOwnedExtras || i.HasUserData)))
+            {
+                _logger.LogWarning("Leaving the duplicate entries for {Path} as they are, removing one could lose data", path);
+                continue;
+            }
+
+            allIdsToDelete.AddRange(others.Select(i => i.Id));
         }
 
         if (allIdsToDelete.Count > 0)

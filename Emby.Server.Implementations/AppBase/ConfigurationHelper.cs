@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Jellyfin.Extensions;
 using MediaBrowser.Model.Serialization;
 
 namespace Emby.Server.Implementations.AppBase
@@ -50,10 +51,7 @@ namespace Emby.Server.Implementations.AppBase
                 Directory.CreateDirectory(directory);
 
                 // Save it after load in case we got new items
-                using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    fs.Write(newBytes);
-                }
+                FileHelper.WriteAllBytesSafely(path, newBytes);
             }
 
             return configuration;

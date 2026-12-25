@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using MediaBrowser.Model.Configuration;
 
@@ -9,6 +10,8 @@ namespace MediaBrowser.Common.Configuration
     /// </summary>
     public static class EncodingConfigurationExtensions
     {
+        private static readonly SearchValues<char> _hexDigits = SearchValues.Create("0123456789abcdef");
+
         /// <summary>
         /// Gets the encoding options.
         /// </summary>
@@ -37,6 +40,26 @@ namespace MediaBrowser.Common.Configuration
 
             configurationManager.CommonApplicationPaths.CreateAndCheckMarker(transcodingTempPath, "transcode", true);
             return transcodingTempPath;
+        }
+
+        /// <summary>
+        /// Checks whether a file in the transcoding folder was written by the server. The user can point that folder
+        /// anywhere, including at their own media, so a cleanup may only ever touch files that pass this check.
+        /// </summary>
+        /// <param name="path">The path of the file.</param>
+        /// <returns><c>true</c> if the name starts with the id every transcode and live stream buffer is named after.</returns>
+        public static bool IsTranscodeFile(string path)
+        {
+            const int IdLength = 32;
+            var name = Path.GetFileName(path.AsSpan());
+            if (name.Length <= IdLength || name[..IdLength].ContainsAnyExcept(_hexDigits))
+            {
+                return false;
+            }
+
+            // What follows is a segment number (-1 for the fMP4 header) or the extension
+            var rest = name[IdLength..].TrimStart('-').TrimStart("0123456789");
+            return rest.Length > 0 && rest[0] == '.';
         }
     }
 }

@@ -11,6 +11,7 @@ using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Data.Sqlite;
@@ -281,5 +282,43 @@ public sealed class UserDataManagerTests : IDisposable
     {
         var item = CreateAudioBook();
         Assert.Throws<ArgumentNullException>(() => _userDataManager.GetUserData(null!, item));
+    }
+
+    [Fact]
+    public void GetUserDataBatch_NewUserWithReusedNumber_DoesNotSeeTheOldUsersData()
+    {
+        var item = CreateAudioBook();
+        item.UserData = new List<UserData> { CreateUserDataRow(item, item.GetUserDataKeys()[0], 222) };
+        Assert.Equal(222, _userDataManager.GetUserDataBatch([item], _user)[item.Id].PlaybackPositionTicks);
+
+        // The number of a deleted user is given out again, their id is not
+        var newUser = new User("other", "auth-provider", "reset-provider") { Id = Guid.NewGuid(), InternalId = _user.InternalId };
+
+        Assert.Equal(0, _userDataManager.GetUserDataBatch([item], newUser)[item.Id].PlaybackPositionTicks);
+    }
+
+    [Theory]
+    [InlineData(79, false)]
+    [InlineData(81, true)]
+    public void UpdatePlayState_StoppedInTheCredits_IsPlayed(int percent, bool expected)
+    {
+        var episode = new Episode { Id = Guid.NewGuid(), RunTimeTicks = TimeSpan.FromMinutes(25).Ticks };
+        using (var context = CreateDbContext())
+        {
+            context.MediaSegments.Add(new MediaSegment
+            {
+                ItemId = episode.Id,
+                Type = MediaSegmentType.Outro,
+                StartTicks = episode.RunTimeTicks.Value * 80 / 100,
+                EndTicks = episode.RunTimeTicks.Value,
+                SegmentProviderId = "test"
+            });
+            context.SaveChanges();
+        }
+
+        var data = new UserItemData { Key = "key" };
+
+        Assert.Equal(expected, _userDataManager.UpdatePlayState(episode, data, episode.RunTimeTicks * percent / 100));
+        Assert.Equal(expected, data.Played);
     }
 }

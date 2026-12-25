@@ -1,5 +1,6 @@
 using System;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Tests.Item;
 using Jellyfin.Server.Implementations.Users;
 using Xunit;
@@ -49,5 +50,19 @@ public sealed class DisplayPreferencesManagerTests : SqliteDbTestFixture
 
         using var context = CreateDbContext();
         Assert.Single(context.ItemDisplayPreferences);
+    }
+
+    [Fact]
+    public void UpdateDisplayPreferences_NewHomeSections_ReplaceTheOldOnes()
+    {
+        foreach (var type in new[] { HomeSectionType.Resume, HomeSectionType.NextUp })
+        {
+            var preferences = _manager.GetDisplayPreferences(_userId, _itemId, Client);
+            preferences.HomeSections.Clear();
+            preferences.HomeSections.Add(new HomeSection { Order = 0, Type = type });
+            _manager.UpdateDisplayPreferences(preferences);
+        }
+
+        Assert.Equal(HomeSectionType.NextUp, Assert.Single(_manager.GetDisplayPreferences(_userId, _itemId, Client).HomeSections).Type);
     }
 }

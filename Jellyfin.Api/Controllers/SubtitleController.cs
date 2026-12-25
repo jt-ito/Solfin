@@ -208,6 +208,7 @@ public class SubtitleController : BaseJellyfinApiController
     [HttpGet("Videos/{routeItemId}/{routeMediaSourceId}/Subtitles/{routeIndex}/Stream.{routeFormat}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesFile("text/*")]
+    [RequireSignInForMedia]
     public async Task<ActionResult> GetSubtitle(
         [FromRoute, Required] Guid routeItemId,
         [FromRoute, Required] string routeMediaSourceId,
@@ -294,6 +295,7 @@ public class SubtitleController : BaseJellyfinApiController
     [HttpGet("Videos/{routeItemId}/{routeMediaSourceId}/Subtitles/{routeIndex}/{routeStartPositionTicks}/Stream.{routeFormat}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesFile("text/*")]
+    [RequireSignInForMedia]
     public Task<ActionResult> GetSubtitleWithTicks(
         [FromRoute, Required] Guid routeItemId,
         [FromRoute, Required] string routeMediaSourceId,

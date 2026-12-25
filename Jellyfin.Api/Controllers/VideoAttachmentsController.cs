@@ -51,6 +51,7 @@ public class VideoAttachmentsController : BaseJellyfinApiController
     [ProducesFile(MediaTypeNames.Application.Octet)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [RequireSignInForMedia]
     public async Task<ActionResult> GetAttachment(
         [FromRoute, Required] Guid videoId,
         [FromRoute, Required] string mediaSourceId,

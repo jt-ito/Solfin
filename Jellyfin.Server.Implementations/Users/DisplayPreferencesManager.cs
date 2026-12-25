@@ -134,8 +134,17 @@ public sealed class DisplayPreferencesManager : IDisplayPreferencesManager
     public void UpdateDisplayPreferences(DisplayPreferences displayPreferences)
     {
         using var dbContext = _dbContextFactory.CreateDbContext();
+        using var transaction = dbContext.Database.BeginTransaction();
+
+        // The caller builds a new set of sections on a detached entity, so nothing tracks the ones being replaced.
+        var keptSections = displayPreferences.HomeSections.Select(section => section.Id).Where(id => id != 0).ToArray();
+        dbContext.Set<HomeSection>()
+            .Where(section => section.DisplayPreferencesId == displayPreferences.Id && !keptSections.Contains(section.Id))
+            .ExecuteDelete();
+
         dbContext.DisplayPreferences.Attach(displayPreferences).State = EntityState.Modified;
         dbContext.SaveChanges();
+        transaction.Commit();
     }
 
     /// <inheritdoc/>
@@ -148,6 +157,6 @@ public sealed class DisplayPreferencesManager : IDisplayPreferencesManager
 
     private static DisplayPreferences? FindDisplayPreferences(JellyfinDbContext dbContext, Guid userId, Guid itemId, string client)
         => dbContext.DisplayPreferences
-            .Include(pref => pref.HomeSections)
+            .Include(pref => pref.HomeSections.OrderBy(section => section.Id))
             .FirstOrDefault(pref => pref.UserId.Equals(userId) && pref.Client == client && pref.ItemId.Equals(itemId));
 }

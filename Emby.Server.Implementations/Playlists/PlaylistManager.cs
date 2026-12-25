@@ -640,7 +640,10 @@ namespace Emby.Server.Implementations.Playlists
         public async Task AddUserToShares(PlaylistUserUpdateRequest request)
         {
             var userId = request.UserId;
-            var playlist = GetPlaylistForUser(request.Id, userId);
+
+            // Not looked up as the new user: they cannot see a private playlist before it is shared with them.
+            var playlist = _libraryManager.GetItemById<Playlist>(request.Id)
+                ?? throw new ArgumentException("No playlist found.");
             var shares = playlist.Shares.ToList();
             var existingUserShare = shares.FirstOrDefault(s => s.UserId.Equals(userId));
             if (existingUserShare is not null)
@@ -655,7 +658,8 @@ namespace Emby.Server.Implementations.Playlists
 
         public async Task RemoveUserFromShares(Guid playlistId, Guid userId, PlaylistUserPermissions share)
         {
-            var playlist = GetPlaylistForUser(playlistId, userId);
+            var playlist = _libraryManager.GetItemById<Playlist>(playlistId)
+                ?? throw new ArgumentException("No playlist found.");
             var shares = playlist.Shares.ToList();
             shares.Remove(share);
             playlist.Shares = shares;
