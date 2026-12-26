@@ -58,6 +58,12 @@ namespace MediaBrowser.Model.Tasks
         double? CurrentProgress { get; }
 
         /// <summary>
+        /// Gets the estimated time until the running task is done.
+        /// </summary>
+        /// <value>The time left, or <c>null</c> when it is not running or not known yet.</value>
+        TimeSpan? EstimatedRemaining { get; }
+
+        /// <summary>
         /// Gets or sets the triggers that define when the task will run.
         /// </summary>
         /// <value>The triggers.</value>

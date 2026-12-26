@@ -16,6 +16,7 @@ public sealed class MatroskaKeyframeSource : IDisposable
     private const int MaxElementSize = 128 * 1024 * 1024;
 
     private const uint EbmlHeader = 0x1A45DFA3;
+    private const uint Seek = 0x4DBB;
     private const uint SeekId = 0x53AB;
     private const uint SeekPosition = 0x53AC;
     private const uint CueClusterPosition = 0xF1;
@@ -138,14 +139,7 @@ public sealed class MatroskaKeyframeSource : IDisposable
             switch (element.Id)
             {
                 case (uint)MatroskaConstants.SeekHead:
-                    foreach (var (_, seek) in Children(ReadContent(file, element)))
-                    {
-                        if (Find(seek.Span, SeekId) == MatroskaConstants.Cues)
-                        {
-                            cuesPosition = (long?)Find(seek.Span, SeekPosition);
-                        }
-                    }
-
+                    cuesPosition ??= FindCues(file, segment.Start, element, true);
                     break;
                 case (uint)MatroskaConstants.Info:
                     info = ReadElement(file, element);
@@ -186,6 +180,33 @@ public sealed class MatroskaKeyframeSource : IDisposable
         header.Write(tracks);
 
         return new MatroskaKeyframeSource(file, header.ToArray(), segment.Start, track, wanted, rewriter, wanted.Count * 2 < all[^1].Time / interval);
+    }
+
+    private static long? FindCues(FileStream file, long segmentStart, Element seekHead, bool canContinue)
+    {
+        long? next = null;
+        foreach (var (id, seek) in Children(ReadContent(file, seekHead)))
+        {
+            // There can be a checksum among them
+            if (id != Seek)
+            {
+                continue;
+            }
+
+            switch (Find(seek.Span, SeekId))
+            {
+                case MatroskaConstants.Cues:
+                    return (long?)Find(seek.Span, SeekPosition);
+                case MatroskaConstants.SeekHead:
+                    next = (long?)Find(seek.Span, SeekPosition);
+                    break;
+            }
+        }
+
+        // Some files have only the place of a second list here, which is at their end. A third is not allowed.
+        return canContinue && next is not null && ReadHead(file, segmentStart + next.Value) is { Id: (uint)MatroskaConstants.SeekHead } second
+            ? FindCues(file, segmentStart, second, false)
+            : null;
     }
 
     /// <summary>

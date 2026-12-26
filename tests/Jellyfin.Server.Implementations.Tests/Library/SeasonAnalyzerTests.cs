@@ -193,6 +193,21 @@ public class SeasonAnalyzerTests
     }
 
     [Fact]
+    public async Task AnalyzeAsync_OnlyWhatTheSettingsAskForIsFound()
+    {
+        var episodes = Season(_ => { });
+
+        var last = 0d;
+        var found = await AnalyzeAsync(episodes, settings: new DetectionSettings { Credits = false }, progress: p => last = Math.Max(last, p));
+        Assert.Equal(1, last);
+        Assert.All(episodes, e => Assert.Equal(MediaSegmentType.Intro, Assert.Single(found[e.Id]).Type));
+
+        // The intros take a minute and the credits more than a minute and a half
+        found = await AnalyzeAsync(episodes, settings: new DetectionSettings { MaxIntroSeconds = 40, MaxCreditsSeconds = 60 });
+        Assert.Empty(found);
+    }
+
+    [Fact]
     public async Task AnalyzeAsync_OneEpisode_FindsNothing()
     {
         var episodes = Season(_ => { }).Take(1).ToList();
@@ -200,7 +215,50 @@ public class SeasonAnalyzerTests
         Assert.Empty(await AnalyzeAsync(episodes));
     }
 
-    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DetectedSegment>>> AnalyzeAsync(List<FakeEpisode> episodes, List<string>? trace = null)
+    [Fact]
+    public async Task AnalyzeAsync_BlackCreditsAndRecapLine_AreFoundInOneEpisode()
+    {
+        var episodes = Season(e => e.Black.Add(new Region(Duration - 90, Duration - 10, 0))).Take(1).ToList();
+        episodes[0].Black.Add(new Region(50, 52, 0));
+        var settings = new DetectionSettings { CreditsByBlack = true, RecapEndsAtBlack = true };
+
+        var found = await AnalyzeAsync(episodes, settings: settings, change: e => e with { RecapLine = 3 });
+
+        var credits = Single(found, episodes[0], MediaSegmentType.Outro);
+        Assert.Equal(Duration - 90, credits.StartSeconds);
+        Assert.Equal(new DetectedSegment(MediaSegmentType.Recap, 0, 50), Single(found, episodes[0], MediaSegmentType.Recap));
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_OnlyTheNewEpisodeIsLookedAt()
+    {
+        var episodes = Season(_ => { });
+
+        var found = await AnalyzeAsync(episodes, change: e => e with { IsWanted = e.Id.Equals(episodes[^1].Id) });
+
+        Assert.Equal(episodes[^1].Id, Assert.Single(found).Key);
+        Assert.Equal(2, found[episodes[^1].Id].Count);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_EndsMoveToChaptersAndKeyframes()
+    {
+        var episodes = Season(e => { });
+        var plain = await AnalyzeAsync(episodes);
+        var intro = Single(plain, episodes[0], MediaSegmentType.Intro);
+        episodes[0].Keyframes.AddRange([intro.EndSeconds - 20, intro.EndSeconds + 1.5]);
+
+        var found = await AnalyzeAsync(
+            episodes,
+            settings: new DetectionSettings { SnapToChapters = true, SnapToKeyframe = true },
+            change: e => e with { Chapters = [intro.StartSeconds + 2, 9000] });
+
+        var moved = Single(found, episodes[0], MediaSegmentType.Intro);
+        Assert.Equal(intro.StartSeconds + 2, moved.StartSeconds);
+        Assert.Equal(intro.EndSeconds + 1.5, moved.EndSeconds);
+    }
+
+    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DetectedSegment>>> AnalyzeAsync(List<FakeEpisode> episodes, List<string>? trace = null, DetectionSettings? settings = null, Action<double>? progress = null, Func<EpisodeFile, EpisodeFile>? change = null)
     {
         void Collect(string line)
         {
@@ -213,10 +271,12 @@ public class SeasonAnalyzerTests
             }
         }
 
-        var analyzer = new SeasonAnalyzer(new FakeReader(episodes), NullLogger.Instance, 2, null, Collect);
+        using var gate = new SemaphoreSlim(2);
+        var analyzer = new SeasonAnalyzer(new FakeReader(episodes), NullLogger.Instance, gate, settings ?? new DetectionSettings(), null, Collect);
         return await analyzer.AnalyzeAsync(
-            episodes.Select(e => new EpisodeFile(e.Id, e.Path, Duration)).ToList(),
-            CancellationToken.None);
+            episodes.Select(e => new EpisodeFile(e.Id, e.Path, Duration)).Select(change ?? (e => e)).ToList(),
+            CancellationToken.None,
+            progress);
     }
 
     private static DetectedSegment Single(IReadOnlyDictionary<Guid, IReadOnlyList<DetectedSegment>> found, FakeEpisode episode, MediaSegmentType type)
@@ -266,6 +326,10 @@ public class SeasonAnalyzerTests
         public List<Region> Audio { get; } = [];
 
         public List<Region> Pictures { get; } = [];
+
+        public List<Region> Black { get; } = [];
+
+        public List<double> Keyframes { get; } = [];
     }
 
     private sealed class FakeReader : IMediaSampleReader
@@ -279,7 +343,7 @@ public class SeasonAnalyzerTests
             _episodes = episodes.ToDictionary(e => e.Path);
         }
 
-        public Task<short[]> ReadAudioAsync(string path, double startSeconds, double lengthSeconds, CancellationToken cancellationToken)
+        public Task<short[]> ReadAudioAsync(string path, double startSeconds, double lengthSeconds, int stream, CancellationToken cancellationToken)
         {
             var episode = _episodes[path];
             var samples = new short[(int)(lengthSeconds * AudioFingerprint.SampleRate)];
@@ -319,6 +383,15 @@ public class SeasonAnalyzerTests
 
             return Task.FromResult<IReadOnlyList<ulong>>(hashes);
         }
+
+        public Task<IReadOnlyList<double>> ReadDarknessAsync(string path, double startSeconds, double lengthSeconds, int threshold, bool exact, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<double>>(Enumerable.Range(0, (int)lengthSeconds)
+                .Select(k => exact ? k : k / 10 * 10) // Key frames every ten seconds
+                .Select(k => _episodes[path].Black.Any(b => startSeconds + k >= b.Start && startSeconds + k < b.End) ? 95d : 10d)
+                .ToList());
+
+        public Task<IReadOnlyList<double>> ReadKeyframesAsync(string path, double startSeconds, double endSeconds, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<double>>(_episodes[path].Keyframes);
 
         private static uint Mix(int seed, int index)
         {

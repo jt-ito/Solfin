@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Server.Implementations.Library.Segments;
 using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -25,6 +28,7 @@ public class MediaSegmentExtractionTask : IScheduledTask
     private readonly ILibraryManager _libraryManager;
     private readonly ILocalizationManager _localization;
     private readonly IMediaSegmentManager _mediaSegmentManager;
+    private readonly IServerConfigurationManager _configurationManager;
     private static readonly BaseItemKind[] _itemTypes = [BaseItemKind.Episode, BaseItemKind.Movie, BaseItemKind.Audio, BaseItemKind.AudioBook];
 
     /// <summary>
@@ -33,18 +37,40 @@ public class MediaSegmentExtractionTask : IScheduledTask
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="localization">The localization manager.</param>
     /// <param name="mediaSegmentManager">The segment manager.</param>
-    public MediaSegmentExtractionTask(ILibraryManager libraryManager, ILocalizationManager localization, IMediaSegmentManager mediaSegmentManager)
+    /// <param name="configurationManager">The configuration manager.</param>
+    public MediaSegmentExtractionTask(
+        ILibraryManager libraryManager,
+        ILocalizationManager localization,
+        IMediaSegmentManager mediaSegmentManager,
+        IServerConfigurationManager configurationManager)
     {
         _libraryManager = libraryManager;
         _localization = localization;
         _mediaSegmentManager = mediaSegmentManager;
+        _configurationManager = configurationManager;
     }
 
     /// <inheritdoc/>
     public string Name => _localization.GetLocalizedString("TaskExtractMediaSegments");
 
     /// <inheritdoc/>
-    public string Description => _localization.GetLocalizedString("TaskExtractMediaSegmentsDescription");
+    public string Description
+    {
+        get
+        {
+            var description = _localization.GetLocalizedString("TaskExtractMediaSegmentsDescription");
+            var off = _libraryManager.GetUserRootFolder().Children
+                .OfType<CollectionFolder>()
+                .Where(f => f.CollectionType is null or CollectionType.tvshows)
+                .Where(f => !(_libraryManager.GetLibraryOptions(f).EnabledMediaSegmentProviders ?? []).Contains(SegmentDetectionInfo.ProviderName, StringComparer.OrdinalIgnoreCase))
+                .Select(f => f.Name)
+                .ToList();
+
+            return off.Count == 0
+                ? description
+                : description + " " + string.Format(CultureInfo.CurrentCulture, _localization.GetLocalizedString("TaskExtractMediaSegmentsOff"), string.Join(", ", off));
+        }
+    }
 
     /// <inheritdoc/>
     public string Category => _localization.GetLocalizedString("TasksLibraryCategory");
@@ -76,7 +102,8 @@ public class MediaSegmentExtractionTask : IScheduledTask
         var numberOfVideos = _libraryManager.GetCount(query);
 
         var startIndex = 0;
-        var numComplete = 0;
+        var numComplete = 0d;
+        var progressLock = new Lock();
 
         while (startIndex < numberOfVideos)
         {
@@ -85,9 +112,28 @@ public class MediaSegmentExtractionTask : IScheduledTask
             var baseItems = _libraryManager.GetItemList(query);
 
             // Seasons side by side; the episodes of one season in turn, as the first one analyzes all of them
-            var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 4, 1, 3), CancellationToken = cancellationToken };
+            var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(_configurationManager.Configuration.IntroDetectionOptions.SeasonsAtOnce, 1, 8), CancellationToken = cancellationToken };
             await Parallel.ForEachAsync(baseItems.GroupBy(e => e.ParentId), parallel, async (group, token) =>
             {
+                // The first episode of a season takes as long as the whole season, so progress is counted along the way
+                var numOfGroup = 0;
+                var counted = 0d;
+                void Count(double items)
+                {
+                    lock (progressLock)
+                    {
+                        if (items > counted)
+                        {
+                            numComplete += items - counted;
+                            counted = items;
+                            progress.Report(100d * numComplete / numberOfVideos);
+                        }
+                    }
+                }
+
+                var groupSize = group.Count();
+                IntroCreditsSegmentProvider.SeasonProgress.Value = part => Count(part * groupSize);
+
                 foreach (var item in group)
                 {
                     token.ThrowIfCancellationRequested();
@@ -99,7 +145,7 @@ public class MediaSegmentExtractionTask : IScheduledTask
                         await _mediaSegmentManager.RunSegmentPluginProviders(item, libraryOptions, false, token).ConfigureAwait(false);
                     }
 
-                    progress.Report(100d * Interlocked.Increment(ref numComplete) / numberOfVideos);
+                    Count(++numOfGroup);
                 }
             }).ConfigureAwait(false);
 

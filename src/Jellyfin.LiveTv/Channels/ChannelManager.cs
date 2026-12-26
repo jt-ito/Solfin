@@ -647,7 +647,15 @@ namespace Jellyfin.LiveTv.Channels
 
             foreach (var channel in channels)
             {
-                await RefreshLatestChannelItems(channel, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await RefreshLatestChannelItems(channel, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A plugin that is not set up must not take what is known already with it
+                    _logger.LogError("Error refreshing the latest items of channel {Name}: {Message}", channel.Name, ex.Message);
+                }
             }
 
             query.IsFolder = false;

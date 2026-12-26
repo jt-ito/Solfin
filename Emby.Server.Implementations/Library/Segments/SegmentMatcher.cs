@@ -11,12 +11,6 @@ namespace Emby.Server.Implementations.Library.Segments;
 /// </summary>
 internal static class SegmentMatcher
 {
-    // Hashes of the same sound differ in fewer bits than this; unrelated ones differ in about 16 of 32
-    private const int MaxAudioBitDifference = 10;
-
-    // Hashes that do not match, in a row, before a shared stretch is over
-    private const int MaxAudioGap = 15;
-
     // The ends of a shared stretch are the first and last place where this many of this many hashes in a row match
     private const int TrimWindow = 10;
     private const int TrimMatches = 7;
@@ -40,8 +34,10 @@ internal static class SegmentMatcher
     /// <param name="b">The second fingerprint.</param>
     /// <param name="minLength">The shortest stretch to look for, in hashes.</param>
     /// <param name="maxOffset">How far apart, in hashes, the same sound may be in the two.</param>
+    /// <param name="maxBits">Hashes of the same sound differ in no more bits than this; unrelated ones differ in about 16 of 32.</param>
+    /// <param name="maxGap">Hashes that do not match, in a row, before a shared stretch is over.</param>
     /// <returns>Up to a few stretches in different places, the longest first; none when they share nothing.</returns>
-    public static IReadOnlyList<SharedRun> FindRuns(AudioFingerprint a, AudioFingerprint b, int minLength, int maxOffset)
+    public static IReadOnlyList<SharedRun> FindRuns(AudioFingerprint a, AudioFingerprint b, int minLength, int maxOffset, int maxBits = 10, int maxGap = 15)
     {
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
@@ -69,7 +65,7 @@ internal static class SegmentMatcher
                 var match = i < to
                     && a.Valid[i]
                     && b.Valid[i + offset]
-                    && BitOperations.PopCount(hashesA[i] ^ hashesB[i + offset]) <= MaxAudioBitDifference;
+                    && BitOperations.PopCount(hashesA[i] ^ hashesB[i + offset]) <= maxBits;
 
                 if (match)
                 {
@@ -91,13 +87,13 @@ internal static class SegmentMatcher
                 }
 
                 misses++;
-                if (misses > MaxAudioGap || i == to)
+                if (misses > maxGap || i == to)
                 {
                     var length = last - start + 1;
                     if (length >= minLength && hits >= length * MinAudioDensity)
                     {
                         // Matches by chance carry a run a little way past where the sound really is the same
-                        var trimmed = Trim(a, b, offset, start, last);
+                        var trimmed = Trim(a, b, offset, start, last, maxBits);
                         if (trimmed.Length >= minLength)
                         {
                             found.Add(trimmed);
@@ -218,11 +214,11 @@ internal static class SegmentMatcher
     }
 
     // Moves the ends of a run in until 7 of the 10 hashes next to each end match
-    private static SharedRun Trim(AudioFingerprint a, AudioFingerprint b, int offset, int start, int last)
+    private static SharedRun Trim(AudioFingerprint a, AudioFingerprint b, int offset, int start, int last, int maxBits)
     {
         bool Matches(int i) => a.Valid[i]
             && b.Valid[i + offset]
-            && BitOperations.PopCount(a.Hashes[i] ^ b.Hashes[i + offset]) <= MaxAudioBitDifference;
+            && BitOperations.PopCount(a.Hashes[i] ^ b.Hashes[i + offset]) <= maxBits;
 
         bool Solid(int from, int step)
         {

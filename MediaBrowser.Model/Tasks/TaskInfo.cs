@@ -36,6 +36,12 @@ namespace MediaBrowser.Model.Tasks
         public double? CurrentProgressPercentage { get; set; }
 
         /// <summary>
+        /// Gets or sets the estimated time until the running task is done, in ticks.
+        /// </summary>
+        /// <value>The estimated time left, or <c>null</c> when it is not known.</value>
+        public long? EstimatedRemainingTicks { get; set; }
+
+        /// <summary>
         /// Gets or sets the id.
         /// </summary>
         /// <value>The id.</value>

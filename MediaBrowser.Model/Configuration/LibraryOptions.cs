@@ -57,6 +57,11 @@ namespace MediaBrowser.Model.Configuration
 
         public bool ExtractTrickplayImagesDuringLibraryScan { get; set; }
 
+        /// <summary>
+        /// Gets or sets a value indicating whether the images are made shortly after a video is added.
+        /// </summary>
+        public bool ExtractTrickplayImagesWhenAdded { get; set; } = true;
+
         public MediaPathInfo[] PathInfos { get; set; }
 
         public bool SaveLocalMetadata { get; set; }

@@ -21,4 +21,9 @@ public class CustomizationDto
     /// Gets or sets which Solfin features are switched on, by name.
     /// </summary>
     public IReadOnlyDictionary<string, bool> Features { get; set; } = new Dictionary<string, bool>();
+
+    /// <summary>
+    /// Gets or sets how the skip button behaves.
+    /// </summary>
+    public SkipButtonDto SkipButton { get; set; } = new();
 }

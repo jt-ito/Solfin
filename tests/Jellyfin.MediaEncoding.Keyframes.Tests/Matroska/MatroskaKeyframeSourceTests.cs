@@ -35,6 +35,16 @@ public sealed class MatroskaKeyframeSourceTests : IDisposable
     }
 
     [Fact]
+    public void TryOpen_SecondListOfPositionsAtTheEnd_IsFollowed()
+    {
+        var file = CreateFile(10, 4, true, true);
+        File.WriteAllBytes(_path, file);
+
+        using var source = MatroskaKeyframeSource.TryOpen(_path, 1, TimeSpan.FromSeconds(10));
+        Assert.NotNull(source);
+    }
+
+    [Fact]
     public void TryOpen_KeyframesFarApart_IsSparse()
     {
         File.WriteAllBytes(_path, CreateFile(5, 60, true));
@@ -72,16 +82,19 @@ public sealed class MatroskaKeyframeSourceTests : IDisposable
         }
     }
 
-    private static byte[] CreateFile(int clusters, int seconds, bool withRelativePosition)
+    private static byte[] CreateFile(int clusters, int seconds, bool withRelativePosition, bool withSecondSeekHead = false)
     {
         var info = Element(0x1549A966, Element(0x2AD7B1, Number(1_000_000)));
         var tracks = Element(
             0x1654AE6B,
             [.. Element(0xAE, [.. Element(0xD7, [1]), .. Element(0x83, [2])]), .. Element(0xAE, [.. Element(0xD7, [2]), .. Element(0x83, [1])])]);
 
-        byte[] SeekHead(long cues) => Element(0x114D9B74, Element(0x4DBB, [.. Element(0x53AB, [0x1C, 0x53, 0xBB, 0x6B]), .. Element(0x53AC, Number(cues))]));
+        // With a checksum in front, as some programs write it
+        byte[] SeekHead(uint id, long position) => Element(
+            0x114D9B74,
+            [.. Element(0xBF, [0x12, 0x34, 0x56, 0x78]), .. Element(0x4DBB, [.. Element(0x53AB, Number(id)[4..]), .. Element(0x53AC, Number(position))])]);
 
-        byte[] body = [.. SeekHead(0), .. info, .. tracks];
+        byte[] body = [.. SeekHead(0, 0), .. info, .. tracks];
         byte[] index = [];
         for (var i = 0; i < clusters; i++)
         {
@@ -92,7 +105,10 @@ public sealed class MatroskaKeyframeSourceTests : IDisposable
             body = [.. body, .. Element(0x1F43B675, [.. timestamp, .. audio, .. Frame(i, true), .. Frame(i, false)])];
         }
 
-        body = [.. SeekHead(body.Length), .. body[SeekHead(0).Length..], .. Element(0x1C53BB6B, index)];
+        var cues = Element(0x1C53BB6B, index);
+        body = withSecondSeekHead
+            ? [.. SeekHead(0x114D9B74, body.Length + cues.Length), .. body[SeekHead(0, 0).Length..], .. cues, .. SeekHead(0x1C53BB6B, body.Length)]
+            : [.. SeekHead(0x1C53BB6B, body.Length), .. body[SeekHead(0, 0).Length..], .. cues];
         return [.. Element(0x1A45DFA3, []), .. Element(0x18538067, body)];
     }
 

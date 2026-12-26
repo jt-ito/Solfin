@@ -68,4 +68,9 @@ public class TrickplayOptions
     /// Gets or sets the number of threads to be used by ffmpeg.
     /// </summary>
     public int ProcessThreads { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the next run of the task makes all images again; the task turns it off when it starts.
+    /// </summary>
+    public bool RedoOnNextRun { get; set; }
 }

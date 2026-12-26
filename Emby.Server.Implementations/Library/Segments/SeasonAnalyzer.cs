@@ -20,8 +20,6 @@ namespace Emby.Server.Implementations.Library.Segments;
 internal sealed class SeasonAnalyzer
 {
     // An intro can follow a long cold open (some episodes have it ten minutes in), so more of the start is read than of the end
-    private const double MaxStartWindowSeconds = 780;
-    private const double StartWindowShare = 0.55;
     private const double MaxWindowSeconds = 600;
     private const double MaxWindowShare = 0.35;
     private const double VideoPadSeconds = 3;
@@ -29,12 +27,12 @@ internal sealed class SeasonAnalyzer
     private const int MaxPartnersEachSide = 3;
     private const int MaxVideoChecks = 5;
 
-    private static readonly SegmentRules _intro = new(MediaSegmentType.Intro, 15, 150);
-    private static readonly SegmentRules _outro = new(MediaSegmentType.Outro, 20, 300);
-
     private readonly IMediaSampleReader _reader;
     private readonly ILogger _logger;
-    private readonly int _parallelism;
+    private readonly SemaphoreSlim _gate;
+    private readonly DetectionSettings _settings;
+    private readonly SegmentRules _intro;
+    private readonly SegmentRules _outro;
     private readonly IFingerprintStore? _store;
     private readonly Action<string> _trace;
 
@@ -43,14 +41,18 @@ internal sealed class SeasonAnalyzer
     /// </summary>
     /// <param name="reader">What reads the sound and the pictures of the files.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="parallelism">How many files are read at the same time.</param>
+    /// <param name="gate">What limits how many files are read at the same time, also by others.</param>
+    /// <param name="settings">What to look for.</param>
     /// <param name="store">Where the fingerprints are kept between analyses, if anywhere.</param>
     /// <param name="trace">Told everything that is looked at and decided, line by line, so that it can be checked afterwards.</param>
-    public SeasonAnalyzer(IMediaSampleReader reader, ILogger logger, int parallelism, IFingerprintStore? store = null, Action<string>? trace = null)
+    public SeasonAnalyzer(IMediaSampleReader reader, ILogger logger, SemaphoreSlim gate, DetectionSettings settings, IFingerprintStore? store = null, Action<string>? trace = null)
     {
         _reader = reader;
         _logger = logger;
-        _parallelism = Math.Max(1, parallelism);
+        _gate = gate;
+        _settings = settings;
+        _intro = new(MediaSegmentType.Intro, settings.MinIntroSeconds, settings.MaxIntroSeconds);
+        _outro = new(MediaSegmentType.Outro, settings.MinCreditsSeconds, settings.MaxCreditsSeconds);
         _store = store;
         _trace = trace ?? (_ => { });
     }
@@ -60,36 +62,69 @@ internal sealed class SeasonAnalyzer
     /// </summary>
     /// <param name="episodes">The episodes of the season.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="progress">Told how much is done, from 0 to 1.</param>
     /// <returns>What was found, by episode; episodes without anything found are left out.</returns>
     public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DetectedSegment>>> AnalyzeAsync(
         IReadOnlyList<EpisodeFile> episodes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<double>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(episodes);
 
         var found = new Dictionary<Guid, IReadOnlyList<DetectedSegment>>();
-        if (episodes.Count < 2)
-        {
-            return found;
-        }
 
-        var intros = await FingerprintAsync(episodes, atStart: true, cancellationToken).ConfigureAwait(false);
-        var outros = await FingerprintAsync(episodes, atStart: false, cancellationToken).ConfigureAwait(false);
+        // One episode has nothing to be compared with, but can still have black credits or a recap in its subtitles
+        var compareIntros = _settings.Intros && episodes.Count > 1;
+        var compareCredits = _settings.Credits && episodes.Count > 1;
 
-        var introFound = await FindAsync(episodes, intros, _intro, cancellationToken).ConfigureAwait(false);
-        var outroFound = await FindAsync(episodes, outros, _outro, cancellationToken).ConfigureAwait(false);
+        // Every episode is read and then compared, for each of the two, and finished
+        var steps = episodes.Count * (1 + (compareIntros ? 2 : 0) + (compareCredits ? 2 : 0));
+        var stepsDone = 0;
+        void Step() => progress?.Invoke((double)Interlocked.Increment(ref stepsDone) / steps);
+
+        var intros = compareIntros ? await FingerprintAsync(episodes, atStart: true, Step, cancellationToken).ConfigureAwait(false) : null;
+        var outros = compareCredits ? await FingerprintAsync(episodes, atStart: false, Step, cancellationToken).ConfigureAwait(false) : null;
+
+        var nothing = new DetectedSegment?[episodes.Count];
+        var introFound = intros is null ? nothing : await FindAsync(episodes, intros, _intro, Step, cancellationToken).ConfigureAwait(false);
+        var outroFound = outros is null ? nothing : await FindAsync(episodes, outros, _outro, Step, cancellationToken).ConfigureAwait(false);
 
         for (var i = 0; i < episodes.Count; i++)
         {
+            Step();
+            if (!episodes[i].IsWanted)
+            {
+                continue;
+            }
+
             var segments = new List<DetectedSegment>();
-            if (introFound[i] is { } intro)
+            var intro = introFound[i] is null ? null : await SnapAsync(episodes[i], introFound[i]!, cancellationToken).ConfigureAwait(false);
+            if (intro is not null)
             {
                 segments.Add(intro);
             }
 
-            if (outroFound[i] is { } outro && (introFound[i] is null || outro.StartSeconds >= introFound[i]!.EndSeconds))
+            var outro = outroFound[i] is null ? null : await SnapAsync(episodes[i], outroFound[i]!, cancellationToken).ConfigureAwait(false);
+            if (outro is null && _settings.Credits && _settings.CreditsByBlack)
+            {
+                outro = await BlackCreditsAsync(episodes[i], cancellationToken).ConfigureAwait(false);
+            }
+
+            if (outro is not null && (intro is null || outro.StartSeconds >= intro.EndSeconds))
             {
                 segments.Add(outro);
+            }
+
+            if (await RecapAsync(episodes[i], intro, cancellationToken).ConfigureAwait(false) is { } recap)
+            {
+                segments.Add(recap);
+            }
+
+            if (episodes[i].PreviewLine is { } line
+                && episodes[i].DurationSeconds - line >= _settings.MinPreviewSeconds
+                && episodes[i].DurationSeconds - line <= _settings.MaxPreviewSeconds)
+            {
+                segments.Add(new DetectedSegment(MediaSegmentType.Preview, line, episodes[i].DurationSeconds));
             }
 
             if (segments.Count > 0)
@@ -109,11 +144,11 @@ internal sealed class SeasonAnalyzer
         return FormattableString.Invariant($"{(int)span.TotalMinutes}:{span.Seconds:00}.{span.Milliseconds / 100}");
     }
 
-    private static double WindowLength(EpisodeFile episode, bool atStart) => atStart
-        ? Math.Min(MaxStartWindowSeconds, episode.DurationSeconds * StartWindowShare)
+    private double WindowLength(EpisodeFile episode, bool atStart) => atStart
+        ? Math.Min(_settings.SearchMinutes * 60, episode.DurationSeconds * _settings.SearchPercent / 100)
         : Math.Min(MaxWindowSeconds, episode.DurationSeconds * MaxWindowShare);
 
-    private static double WindowStart(EpisodeFile episode, bool atStart) => atStart ? 0 : episode.DurationSeconds - WindowLength(episode, atStart);
+    private double WindowStart(EpisodeFile episode, bool atStart) => atStart ? 0 : episode.DurationSeconds - WindowLength(episode, atStart);
 
     // The others an episode is compared with: all of them in a small season, else the ones around it
     private static List<int> PartnersOf(int index, int count)
@@ -130,20 +165,19 @@ internal sealed class SeasonAnalyzer
         return partners;
     }
 
-    private async Task<AudioFingerprint[]> FingerprintAsync(IReadOnlyList<EpisodeFile> episodes, bool atStart, CancellationToken cancellationToken)
+    private async Task<AudioFingerprint[]> FingerprintAsync(IReadOnlyList<EpisodeFile> episodes, bool atStart, Action step, CancellationToken cancellationToken)
     {
         var prints = new AudioFingerprint[episodes.Count];
-        using var gate = new SemaphoreSlim(_parallelism);
         await Task.WhenAll(episodes.Select(async (episode, index) =>
         {
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 var print = _store?.Load(episode, atStart);
                 var cached = print is not null;
                 if (print is null)
                 {
-                    var samples = await _reader.ReadAudioAsync(episode.Path, WindowStart(episode, atStart), WindowLength(episode, atStart), cancellationToken).ConfigureAwait(false);
+                    var samples = await _reader.ReadAudioAsync(episode.Path, WindowStart(episode, atStart), WindowLength(episode, atStart), episode.AudioStream, cancellationToken).ConfigureAwait(false);
                     print = AudioFingerprint.Create(samples);
                     if (print.Hashes.Length > 0)
                     {
@@ -157,8 +191,10 @@ internal sealed class SeasonAnalyzer
             }
             finally
             {
-                gate.Release();
+                _gate.Release();
             }
+
+            step();
         })).ConfigureAwait(false);
 
         return prints;
@@ -168,6 +204,7 @@ internal sealed class SeasonAnalyzer
         IReadOnlyList<EpisodeFile> episodes,
         AudioFingerprint[] prints,
         SegmentRules rules,
+        Action step,
         CancellationToken cancellationToken)
     {
         var atStart = rules.Type == MediaSegmentType.Intro;
@@ -180,7 +217,7 @@ internal sealed class SeasonAnalyzer
             var key = a < b ? (a, b) : (b, a);
             if (!pairs.TryGetValue(key, out var runs))
             {
-                runs = SegmentMatcher.FindRuns(prints[key.Item1], prints[key.Item2], minHashes, MaxOffsetHashes);
+                runs = SegmentMatcher.FindRuns(prints[key.Item1], prints[key.Item2], minHashes, MaxOffsetHashes, _settings.MaxBitDifference, (int)Math.Round(_settings.MaxGapSeconds / AudioFingerprint.SecondsPerHash));
                 pairs[key] = runs;
             }
 
@@ -192,6 +229,13 @@ internal sealed class SeasonAnalyzer
         for (var i = 0; i < episodes.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Only there to compare with
+            if (!episodes[i].IsWanted)
+            {
+                step();
+                continue;
+            }
 
             var partners = PartnersOf(i, episodes.Count);
             var runs = partners
@@ -239,6 +283,8 @@ internal sealed class SeasonAnalyzer
             {
                 _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: nothing found"));
             }
+
+            step();
         }
 
         return result;
@@ -259,6 +305,7 @@ internal sealed class SeasonAnalyzer
         var episode = episodes[index];
         var checkedAny = false;
         (double Start, double End)? best = null;
+        ((double From, double Length) Window, IReadOnlyList<ulong> Pictures)? ownRead = null;
 
         foreach (var supporter in agreement.Supporters.Take(MaxVideoChecks))
         {
@@ -280,8 +327,14 @@ internal sealed class SeasonAnalyzer
                 continue;
             }
 
-            var own = await _reader.ReadPicturesAsync(episode.Path, from, length, cancellationToken).ConfigureAwait(false);
-            var their = await _reader.ReadPicturesAsync(other.Path, from + shift, length, cancellationToken).ConfigureAwait(false);
+            // Mostly the same stretch for every other episode it is compared with
+            if (ownRead?.Window != (from, length))
+            {
+                ownRead = ((from, length), await ReadPicturesAsync(episode.Path, from, length, cancellationToken).ConfigureAwait(false));
+            }
+
+            var own = ownRead!.Value.Pictures;
+            var their = await ReadPicturesAsync(other.Path, from + shift, length, cancellationToken).ConfigureAwait(false);
             if (own.Count < length / 2 || their.Count < length / 2)
             {
                 // The pictures could not be read, which says nothing about the scene
@@ -329,6 +382,118 @@ internal sealed class SeasonAnalyzer
         return checkedAny ? best : (picturesRequired ? null : audio);
     }
 
+    private Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double start, double length, CancellationToken cancellationToken)
+        => InTurnAsync(() => _reader.ReadPicturesAsync(path, start, length, cancellationToken), cancellationToken);
+
+    private async Task<T> InTurnAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // Moves the ends of what was heard to where a cut is likely: a chapter, else a silence, and then a key frame
+    private async Task<DetectedSegment> SnapAsync(EpisodeFile episode, DetectedSegment segment, CancellationToken cancellationToken)
+    {
+        var (start, end) = (segment.StartSeconds, segment.EndSeconds);
+        var (inward, outward) = (_settings.SnapInwardSeconds, _settings.SnapOutwardSeconds);
+        if (_settings.SnapToChapters && start > 0)
+        {
+            start = SegmentEdges.Nearest(episode.Chapters, start, start - outward, start + inward) ?? start;
+        }
+
+        if (end < episode.DurationSeconds)
+        {
+            var from = Math.Max(start, end - inward);
+            var until = Math.Min(episode.DurationSeconds, end + outward);
+            var chapter = _settings.SnapToChapters ? SegmentEdges.Nearest(episode.Chapters, end, from, until) : null;
+            if (chapter is null && _settings.SnapToSilence && until > from)
+            {
+                var samples = await InTurnAsync(() => _reader.ReadAudioAsync(episode.Path, from, until - from, episode.AudioStream, cancellationToken), cancellationToken).ConfigureAwait(false);
+                var silences = SegmentEdges.Silences(samples, _settings.SilenceDecibels, _settings.SilenceSeconds).Select(s => from + s);
+                chapter = SegmentEdges.Nearest(silences, end, from, until);
+            }
+
+            end = chapter ?? end;
+            if (_settings.SnapToKeyframe && until > from)
+            {
+                var keyframes = await InTurnAsync(() => _reader.ReadKeyframesAsync(episode.Path, from, until, cancellationToken), cancellationToken).ConfigureAwait(false);
+                end = SegmentEdges.Nearest(keyframes, end, from, until) ?? end;
+            }
+        }
+
+        if (start == segment.StartSeconds && end == segment.EndSeconds)
+        {
+            return segment;
+        }
+
+        _trace(FormattableString.Invariant($"{Label(episode)} {segment.Type}: moved to {Clock(start)}-{Clock(end)}"));
+        return segment with { StartSeconds = start, EndSeconds = end };
+    }
+
+    private async Task<DetectedSegment?> BlackCreditsAsync(EpisodeFile episode, CancellationToken cancellationToken)
+    {
+        // Something can still come after the credits
+        var from = Math.Floor(Math.Max(episode.DurationSeconds * 0.5, episode.DurationSeconds - _outro.MaxSeconds - 120));
+        var darkness = await InTurnAsync(() => _reader.ReadDarknessAsync(episode.Path, from, episode.DurationSeconds - from, _settings.BlackThreshold, false, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var dark = SegmentEdges.LongestDark(darkness, _settings.BlackPercent, (int)_outro.MinSeconds, (int)_outro.MaxSeconds);
+        _trace(FormattableString.Invariant($"{Label(episode)} Outro: {(dark is null ? "no black credits" : $"black pictures {Clock(from + dark.Value.Start)}-{Clock(from + dark.Value.Start + dark.Value.Length)}")}"));
+        if (dark is null)
+        {
+            return null;
+        }
+
+        // The key frames only say about where it starts
+        var start = from + dark.Value.Start;
+        var end = start + dark.Value.Length;
+        const int Around = 12;
+        var near = Math.Max(0, start - Around);
+        var exact = await InTurnAsync(() => _reader.ReadDarknessAsync(episode.Path, near, start - near + 1, _settings.BlackThreshold, true, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var lastBright = exact.ToList().FindLastIndex(d => d < _settings.BlackPercent);
+        return Finish(episode, _outro, exact.Count == 0 || lastBright == exact.Count - 1 ? start : near + lastBright + 1, end);
+    }
+
+    private async Task<DetectedSegment?> RecapAsync(EpisodeFile episode, DetectedSegment? intro, CancellationToken cancellationToken)
+    {
+        if (episode.RecapLine is not { } line)
+        {
+            return null;
+        }
+
+        // It goes on until the picture turns black, or else until the intro
+        var start = _settings.RecapStartsAtLine ? line : 0;
+        double? end = intro is not null && intro.StartSeconds > line ? intro.StartSeconds : null;
+        if (_settings.RecapEndsAtBlack)
+        {
+            var from = line + 1;
+            var length = Math.Min(start + _settings.MaxRecapSeconds, end ?? episode.DurationSeconds) - from;
+            if (length > 1)
+            {
+                var darkness = await InTurnAsync(() => _reader.ReadDarknessAsync(episode.Path, from, length, _settings.BlackThreshold, true, cancellationToken), cancellationToken).ConfigureAwait(false);
+                for (var i = 0; i < darkness.Count; i++)
+                {
+                    if (darkness[i] >= _settings.BlackPercent && from + i - start >= _settings.MinRecapSeconds)
+                    {
+                        end = from + i;
+                        break;
+                    }
+                }
+            }
+        }
+
+        var seconds = end - start;
+        _trace(FormattableString.Invariant($"{Label(episode)} Recap: a line at {Clock(line)}, {(end is null ? "no end found" : $"up to {Clock(end.Value)}")}"));
+        return seconds >= _settings.MinRecapSeconds && seconds <= _settings.MaxRecapSeconds
+            ? new DetectedSegment(MediaSegmentType.Recap, start, end!.Value)
+            : null;
+    }
+
     private DetectedSegment? Finish(EpisodeFile episode, SegmentRules rules, double start, double end)
     {
         if (rules.Type == MediaSegmentType.Outro)
@@ -339,7 +504,7 @@ internal sealed class SeasonAnalyzer
             }
 
             // Credits that run up to the very end go to the very end
-            if (episode.DurationSeconds - end < 10)
+            if (episode.DurationSeconds - end < _settings.EndSnapSeconds)
             {
                 end = episode.DurationSeconds;
             }

@@ -196,18 +196,20 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
         {
             if (!File.Exists(cacheFilePath))
             {
-                string resultPath;
-
                 // Limit number of parallel (more precisely: concurrent) image encodings to prevent a high memory usage
                 using (await _parallelEncodingLimit.LockAsync().ConfigureAwait(false))
                 {
-                    resultPath = _imageEncoder.EncodeImage(originalImagePath, dateModified, cacheFilePath, autoOrient, orientation, quality, options, outputFormat);
+                    // Another request can have made it in the meantime
+                    if (!File.Exists(cacheFilePath)
+                        && !EncodeToCache(cacheFilePath, path => _imageEncoder.EncodeImage(originalImagePath, dateModified, path, autoOrient, orientation, quality, options, outputFormat)))
+                    {
+                        return (originalImagePath, MimeTypes.GetMimeType(originalImagePath), dateModified);
+                    }
                 }
-
-                if (string.Equals(resultPath, originalImagePath, StringComparison.OrdinalIgnoreCase))
-                {
-                    return (originalImagePath, MimeTypes.GetMimeType(originalImagePath), dateModified);
-                }
+            }
+            else
+            {
+                KeepInCache(cacheFilePath);
             }
 
             return (cacheFilePath, outputFormat.GetMimeType(), _fileSystem.GetLastWriteTimeUtc(cacheFilePath));
@@ -217,6 +219,63 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
             // If it fails for whatever reason, return the original image
             _logger.LogError(ex, "Error encoding image");
             return (originalImagePath, MimeTypes.GetMimeType(originalImagePath), dateModified);
+        }
+    }
+
+    /// <summary>
+    /// Marks an image that is still in use as new. The clean-up of the cache deletes what was written more than 30 days ago,
+    /// and without this every image would be made again each month, however often it is shown.
+    /// </summary>
+    /// <param name="cacheFilePath">The place in the cache.</param>
+    internal static void KeepInCache(string cacheFilePath)
+    {
+        try
+        {
+            if (File.GetLastWriteTimeUtc(cacheFilePath) < DateTime.UtcNow.AddDays(-10))
+            {
+                File.SetLastWriteTimeUtc(cacheFilePath, DateTime.UtcNow);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It can be shown all the same
+        }
+    }
+
+    /// <summary>
+    /// Encodes an image next to its place in the cache and moves it there when it is complete. Pages ask for the same
+    /// image several times at once, and all but the first would get as much of it as is written at that moment.
+    /// </summary>
+    /// <param name="cacheFilePath">The place in the cache.</param>
+    /// <param name="encode">Encodes the image to a path, and returns the path of the image to use.</param>
+    /// <returns><c>false</c> if the original is to be used as it is.</returns>
+    internal static bool EncodeToCache(string cacheFilePath, Func<string, string> encode)
+    {
+        var temporaryPath = $"{cacheFilePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            if (!string.Equals(encode(temporaryPath), temporaryPath, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            try
+            {
+                File.Move(temporaryPath, cacheFilePath, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && File.Exists(cacheFilePath))
+            {
+                // On Windows an image that is being sent cannot be replaced, and it is the same one
+            }
+
+            return true;
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                File.Delete(temporaryPath);
+            }
         }
     }
 

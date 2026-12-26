@@ -11,14 +11,18 @@ namespace Emby.Server.Implementations.Library.Segments;
 internal sealed class FileFingerprintStore : IFingerprintStore
 {
     private readonly string _folder;
+    private readonly string _start;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileFingerprintStore"/> class.
     /// </summary>
     /// <param name="folder">Where the files are kept.</param>
-    public FileFingerprintStore(string folder)
+    /// <param name="searchMinutes">How many minutes at the start of an episode are read.</param>
+    /// <param name="searchPercent">How much of an episode is read there at most.</param>
+    public FileFingerprintStore(string folder, int searchMinutes = 13, int searchPercent = 55)
     {
         _folder = folder;
+        _start = (searchMinutes, searchPercent) == (13, 55) ? "s2" : FormattableString.Invariant($"s2m{searchMinutes}p{searchPercent}");
     }
 
     /// <inheritdoc />
@@ -79,8 +83,8 @@ internal sealed class FileFingerprintStore : IFingerprintStore
 
     private string FileOf(EpisodeFile episode, bool atStart)
     {
-        // The duration is in the name as well: the window that was read depends on it ("s2": the longer window at the start)
-        var name = FormattableString.Invariant($"{episode.Id:N}-{(atStart ? "s2" : "e")}-{(long)episode.DurationSeconds}-{new string(episode.Version.Where(char.IsLetterOrDigit).ToArray())}.fp");
+        // The duration is in the name as well: the window that was read depends on it ("s2": 13 minutes at the start)
+        var name = FormattableString.Invariant($"{episode.Id:N}-{(atStart ? _start : "e")}-{(long)episode.DurationSeconds}-{new string(episode.Version.Where(char.IsLetterOrDigit).ToArray())}{(episode.AudioStream == 0 ? string.Empty : FormattableString.Invariant($"-a{episode.AudioStream}"))}.fp");
         return Path.Join(_folder, name);
     }
 }

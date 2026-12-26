@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -486,6 +487,7 @@ public partial class TrickplayManager : ITrickplayManager
 
                 await _serviceProvider.GetRequiredService<ITranscodeManager>().WaitForIdleAsync(cancellationToken).ConfigureAwait(false);
 
+                var startTimestamp = Stopwatch.GetTimestamp();
                 _logger.LogInformation("Creating trickplay files at {Width} width, for {Path} [ID: {ItemId}]", actualWidth, mediaPath, video.Id);
                 imgTempDir = await _mediaEncoder.ExtractVideoImagesOnIntervalAccelerated(
                     mediaPath,
@@ -530,7 +532,7 @@ public partial class TrickplayManager : ITrickplayManager
                             File.Delete(failureMarker);
                         }
 
-                        _logger.LogInformation("Finished creation of trickplay files for {0}", mediaPath);
+                        _logger.LogInformation("Finished creation of trickplay files for {Path} in {Seconds:F1} seconds", mediaPath, Stopwatch.GetElapsedTime(startTimestamp).TotalSeconds);
                     }
                     else
                     {

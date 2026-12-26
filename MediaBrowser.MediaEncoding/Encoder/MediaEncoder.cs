@@ -922,6 +922,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 enableKeyFrameOnlyExtraction = false;
             }
 
+            if (enableKeyFrameOnlyExtraction && keyframes is null)
+            {
+                _logger.LogInformation("Reading {InputFile} in full, it has no index of key frames that can be used", inputFile);
+            }
+
             // Leaving out the other frames makes ffmpeg give many of these back in the wrong order, see HevcKeyframeRewriter
             if (keyframes is null && string.Equals(imageStream.Codec, "hevc", StringComparison.OrdinalIgnoreCase))
             {

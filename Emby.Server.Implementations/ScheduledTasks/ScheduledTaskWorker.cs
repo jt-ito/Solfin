@@ -28,6 +28,7 @@ public class ScheduledTaskWorker : IScheduledTaskWorker
     private readonly ILogger _logger;
     private readonly ITaskManager _taskManager;
     private readonly Lock _lastExecutionResultSyncLock = new();
+    private ProgressEstimator _estimator = new();
     private bool _readFromFile;
     private TaskResult _lastExecutionResult;
     private Task _currentTask;
@@ -166,6 +167,24 @@ public class ScheduledTaskWorker : IScheduledTaskWorker
 
     /// <inheritdoc />
     public double? CurrentProgress { get; private set; }
+
+    /// <inheritdoc />
+    public TimeSpan? EstimatedRemaining
+    {
+        get
+        {
+            if (State != TaskState.Running)
+            {
+                return null;
+            }
+
+            var last = LastExecutionResult;
+            return _estimator.GetRemaining(
+                CurrentExecutionStartTime,
+                DateTime.UtcNow,
+                last?.Status == TaskCompletionStatus.Completed ? last.EndTimeUtc - last.StartTimeUtc : null);
+        }
+    }
 
     /// <summary>
     /// Gets or sets the triggers that define when the task will run.
@@ -307,7 +326,6 @@ public class ScheduledTaskWorker : IScheduledTaskWorker
         }
 
         var progress = new Progress<double>();
-
         CurrentCancellationTokenSource = new CancellationTokenSource();
 
         _logger.LogDebug("Executing {0}", Name);
@@ -318,6 +336,10 @@ public class ScheduledTaskWorker : IScheduledTaskWorker
 
         TaskCompletionStatus status;
         CurrentExecutionStartTime = DateTime.UtcNow;
+        // The start counts as the first report, so that the next one is enough for an estimate
+        var estimator = new ProgressEstimator();
+        estimator.Add(CurrentExecutionStartTime, 0);
+        _estimator = estimator;
 
         Exception failureException = null;
 
@@ -366,6 +388,7 @@ public class ScheduledTaskWorker : IScheduledTaskWorker
         e = Math.Min(e, 100);
 
         CurrentProgress = e;
+        _estimator.Add(DateTime.UtcNow, e);
 
         TaskProgress?.Invoke(this, new GenericEventArgs<double>(e));
     }

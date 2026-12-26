@@ -31,6 +31,9 @@ namespace Emby.Server.Implementations.Library
         private readonly IDbContextFactory<JellyfinDbContext> _repository;
         private readonly FastConcurrentLru<string, UserItemData> _cache;
 
+        // ponytail: one lock for all saves, they take milliseconds; one for each user and item if that ever shows
+        private readonly Lock _saveLock = new();
+
         /// <summary>
         /// Initializes a new instance of the <see cref="UserDataManager"/> class.
         /// </summary>
@@ -68,45 +71,50 @@ namespace Emby.Server.Implementations.Library
 
             var keys = item.GetUserDataKeys();
 
-            using var dbContext = _repository.CreateDbContext();
-            using var transaction = dbContext.Database.BeginTransaction();
-
-            foreach (var key in keys)
+            // Players report the start and the first progress of something at the same moment: both would find no row yet,
+            // and the second to add it would fail
+            lock (_saveLock)
             {
-                userData.Key = key;
-                var userDataEntry = Map(userData, user.Id, item.Id);
-                if (dbContext.UserData.Any(f => f.ItemId == userDataEntry.ItemId && f.UserId == userDataEntry.UserId && f.CustomDataKey == userDataEntry.CustomDataKey))
+                using var dbContext = _repository.CreateDbContext();
+                using var transaction = dbContext.Database.BeginTransaction();
+
+                foreach (var key in keys)
                 {
-                    dbContext.UserData.Attach(userDataEntry).State = EntityState.Modified;
+                    userData.Key = key;
+                    var userDataEntry = Map(userData, user.Id, item.Id);
+                    if (dbContext.UserData.Any(f => f.ItemId == userDataEntry.ItemId && f.UserId == userDataEntry.UserId && f.CustomDataKey == userDataEntry.CustomDataKey))
+                    {
+                        dbContext.UserData.Attach(userDataEntry).State = EntityState.Modified;
+                    }
+                    else
+                    {
+                        dbContext.UserData.Add(userDataEntry);
+                    }
                 }
-                else
-                {
-                    dbContext.UserData.Add(userDataEntry);
-                }
+
+                dbContext.SaveChanges();
+
+                // Rows under keys the item no longer reports are kept, not deleted: the key set is briefly
+                // incomplete mid-refresh, and those rows are what a deleted and re-added item reattaches by.
+                dbContext.UserData
+                    .Where(e => e.ItemId == item.Id && e.UserId == user.Id && !keys.Contains(e.CustomDataKey))
+                    .ExecuteUpdate(e => e
+                        .SetProperty(f => f.AudioStreamIndex, userData.AudioStreamIndex)
+                        .SetProperty(f => f.IsFavorite, userData.IsFavorite)
+                        .SetProperty(f => f.LastPlayedDate, userData.LastPlayedDate)
+                        .SetProperty(f => f.Likes, userData.Likes)
+                        .SetProperty(f => f.PlaybackPositionTicks, userData.PlaybackPositionTicks)
+                        .SetProperty(f => f.PlayCount, userData.PlayCount)
+                        .SetProperty(f => f.Played, userData.Played)
+                        .SetProperty(f => f.Rating, userData.Rating)
+                        .SetProperty(f => f.SubtitleStreamIndex, userData.SubtitleStreamIndex));
+
+                transaction.Commit();
+
+                var cacheKey = GetCacheKey(user.Id, item.Id);
+                _cache.AddOrUpdate(cacheKey, userData);
+                item.UserData = dbContext.UserData.Where(e => e.ItemId == item.Id).AsNoTracking().ToArray(); // rehydrate the cached userdata
             }
-
-            dbContext.SaveChanges();
-
-            // Rows under keys the item no longer reports are kept, not deleted: the key set is briefly
-            // incomplete mid-refresh, and those rows are what a deleted and re-added item reattaches by.
-            dbContext.UserData
-                .Where(e => e.ItemId == item.Id && e.UserId == user.Id && !keys.Contains(e.CustomDataKey))
-                .ExecuteUpdate(e => e
-                    .SetProperty(f => f.AudioStreamIndex, userData.AudioStreamIndex)
-                    .SetProperty(f => f.IsFavorite, userData.IsFavorite)
-                    .SetProperty(f => f.LastPlayedDate, userData.LastPlayedDate)
-                    .SetProperty(f => f.Likes, userData.Likes)
-                    .SetProperty(f => f.PlaybackPositionTicks, userData.PlaybackPositionTicks)
-                    .SetProperty(f => f.PlayCount, userData.PlayCount)
-                    .SetProperty(f => f.Played, userData.Played)
-                    .SetProperty(f => f.Rating, userData.Rating)
-                    .SetProperty(f => f.SubtitleStreamIndex, userData.SubtitleStreamIndex));
-
-            transaction.Commit();
-
-            var cacheKey = GetCacheKey(user.Id, item.Id);
-            _cache.AddOrUpdate(cacheKey, userData);
-            item.UserData = dbContext.UserData.Where(e => e.ItemId == item.Id).AsNoTracking().ToArray(); // rehydrate the cached userdata
 
             UserDataSaved?.Invoke(this, new UserDataSaveEventArgs
             {

@@ -25,6 +25,7 @@ namespace MediaBrowser.Model.Tasks
             {
                 Name = task.Name,
                 CurrentProgressPercentage = task.CurrentProgress,
+                EstimatedRemainingTicks = task.EstimatedRemaining?.Ticks,
                 State = task.State,
                 Id = task.Id,
                 LastExecutionResult = task.LastExecutionResult,

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Trickplay;
@@ -24,6 +25,7 @@ public class TrickplayImagesTask : IScheduledTask
     private readonly ILibraryManager _libraryManager;
     private readonly ILocalizationManager _localization;
     private readonly ITrickplayManager _trickplayManager;
+    private readonly IServerConfigurationManager _configurationManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayImagesTask"/> class.
@@ -32,16 +34,19 @@ public class TrickplayImagesTask : IScheduledTask
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="localization">The localization manager.</param>
     /// <param name="trickplayManager">The trickplay manager.</param>
+    /// <param name="configurationManager">The configuration manager.</param>
     public TrickplayImagesTask(
         ILogger<TrickplayImagesTask> logger,
         ILibraryManager libraryManager,
         ILocalizationManager localization,
-        ITrickplayManager trickplayManager)
+        ITrickplayManager trickplayManager,
+        IServerConfigurationManager configurationManager)
     {
         _libraryManager = libraryManager;
         _logger = logger;
         _localization = localization;
         _trickplayManager = trickplayManager;
+        _configurationManager = configurationManager;
     }
 
     /// <inheritdoc />
@@ -72,6 +77,14 @@ public class TrickplayImagesTask : IScheduledTask
     /// <inheritdoc />
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
+        // Videos that have their images are skipped, unless everything was asked for once
+        var redo = _configurationManager.Configuration.TrickplayOptions.RedoOnNextRun;
+        if (redo)
+        {
+            _configurationManager.Configuration.TrickplayOptions.RedoOnNextRun = false;
+            _configurationManager.SaveConfiguration();
+        }
+
         var query = new InternalItemsQuery
         {
             MediaTypes = [MediaType.Video],
@@ -99,7 +112,7 @@ public class TrickplayImagesTask : IScheduledTask
                 try
                 {
                     var libraryOptions = _libraryManager.GetLibraryOptions(video);
-                    await _trickplayManager.RefreshTrickplayDataAsync(video, false, libraryOptions, token).ConfigureAwait(false);
+                    await _trickplayManager.RefreshTrickplayDataAsync(video, redo && libraryOptions.EnableTrickplayImageExtraction, libraryOptions, token).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested)
                 {

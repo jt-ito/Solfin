@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Emby.Server.Implementations.Library;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations;
@@ -276,6 +277,56 @@ public sealed class UserDataManagerTests : IDisposable
 
         using var verify = CreateDbContext();
         Assert.Equal(!skipped, verify.UserData.Any(e => e.ItemId.Equals(item.Id)));
+    }
+
+    [Fact]
+    public async Task SaveUserData_AtTheSameTime_TakeTurns()
+    {
+        var item = CreateAudioBook();
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        void Save(UserDataManager manager, long position) => manager.SaveUserData(
+            _user,
+            item,
+            new UserItemData { Key = item.GetUserDataKeys()[0], PlaybackPositionTicks = position },
+            UserDataSaveReason.PlaybackProgress,
+            CancellationToken.None);
+
+        // While the first save is busy with the database, a second one starts
+        UserDataManager? manager = null;
+        Task? second = null;
+        using var secondIsIn = new ManualResetEventSlim();
+        var overlapped = false;
+        var factory = new Mock<IDbContextFactory<JellyfinDbContext>>();
+        factory.Setup(f => f.CreateDbContext()).Returns(() =>
+        {
+            if (second is null)
+            {
+                second = Task.Run(() => Save(manager!, 2));
+                overlapped = secondIsIn.Wait(TimeSpan.FromMilliseconds(500));
+            }
+            else
+            {
+                secondIsIn.Set();
+            }
+
+            return CreateDbContext();
+        });
+        var config = new Mock<IServerConfigurationManager>();
+        config.SetupGet(c => c.Configuration).Returns(new ServerConfiguration());
+        manager = new UserDataManager(config.Object, factory.Object);
+
+        Save(manager, 1);
+        await second!;
+
+        Assert.False(overlapped);
+        using var verify = CreateDbContext();
+        Assert.All(verify.UserData.Where(e => e.ItemId.Equals(item.Id)).ToList(), row => Assert.Equal(2, row.PlaybackPositionTicks));
     }
 
     [Fact]

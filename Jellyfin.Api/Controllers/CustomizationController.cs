@@ -53,6 +53,13 @@ public class CustomizationController : BaseJellyfinApiController
         {
             MenuLinks = CustomizationHelper.ParseMenuLinks(config.CustomMenuLinks),
             PauseScreenEnabled = config.PauseScreenEnabled,
+            SkipButton = new SkipButtonDto
+            {
+                HideSeconds = Math.Clamp(config.IntroDetectionOptions.ButtonHideSeconds, 0, 600),
+                HideBeforeEndSeconds = Math.Clamp(config.IntroDetectionOptions.ButtonHideBeforeEndSeconds, 0, 600),
+                AutoSkipIntros = config.IntroDetectionOptions.AutoSkipIntros,
+                AutoSkipCredits = config.IntroDetectionOptions.AutoSkipCredits
+            },
             Features = new Dictionary<string, bool>
             {
                 ["accountSwitcher"] = config.AccountSwitcherEnabled,

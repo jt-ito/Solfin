@@ -483,6 +483,11 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public TrickplayOptions TrickplayOptions { get; set; } = new TrickplayOptions();
 
     /// <summary>
+    /// Gets or sets the options for the detection of intros and credits.
+    /// </summary>
+    public IntroDetectionOptions IntroDetectionOptions { get; set; } = new IntroDetectionOptions();
+
+    /// <summary>
     /// Gets or sets a value indicating whether old authorization methods are allowed.
     /// </summary>
     public bool EnableLegacyAuthorization { get; set; }
