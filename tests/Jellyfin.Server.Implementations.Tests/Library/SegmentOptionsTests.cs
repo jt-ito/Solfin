@@ -17,6 +17,19 @@ namespace Jellyfin.Server.Implementations.Tests.Library;
 
 public class SegmentOptionsTests
 {
+    [Fact]
+    public void SavedSettingsFromBefore_UseTheGraphicsCard()
+    {
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(IntroDetectionOptions));
+        using var saved = new System.IO.StringReader("<IntroDetectionOptions><SeasonsAtOnce>3</SeasonsAtOnce><HardwareDecoding>false</HardwareDecoding></IntroDetectionOptions>");
+        using var reader = System.Xml.XmlReader.Create(saved);
+
+        var options = Assert.IsType<IntroDetectionOptions>(serializer.Deserialize(reader));
+
+        Assert.True(options.UseGraphicsCard);
+        Assert.Equal(3, options.SeasonsAtOnce);
+    }
+
     private const long Second = TimeSpan.TicksPerSecond;
 
     [Fact]

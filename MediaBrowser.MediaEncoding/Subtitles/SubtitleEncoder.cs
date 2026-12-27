@@ -722,7 +722,23 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             CancellationToken cancellationToken,
             bool lowPriority = false)
         {
-            var (exitCode, ffmpegError) = await RunSubtitleExtractionProcess(args, cancellationToken, lowPriority).ConfigureAwait(false);
+            // The whole file is read for it. Somebody who waits for subtitles does not wait for a turn.
+            var turns = lowPriority ? MachineLimits.ReadTurns(_serverConfigurationManager.Configuration.IntroDetectionOptions) : null;
+            if (turns is not null)
+            {
+                await turns.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            int exitCode;
+            string ffmpegError;
+            try
+            {
+                (exitCode, ffmpegError) = await RunSubtitleExtractionProcess(args, cancellationToken, lowPriority).ConfigureAwait(false);
+            }
+            finally
+            {
+                turns?.Release();
+            }
 
             var failed = false;
 

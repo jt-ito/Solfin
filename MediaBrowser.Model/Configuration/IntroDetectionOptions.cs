@@ -321,9 +321,9 @@ public class IntroDetectionOptions
     public bool PreferMostChannels { get; set; }
 
     /// <summary>
-    /// Gets or sets how many files are read at the same time, by all seasons together. A hard drive was measured to read one file four times as fast as two at once.
+    /// Gets or sets how many files are read at the same time, by all background work together; 0 for what was measured to be fastest.
     /// </summary>
-    public int FilesAtOnce { get; set; } = 1;
+    public int FilesAtOnce { get; set; }
 
     /// <summary>
     /// Gets or sets how many pieces of sound and video are decoded at the same time, by all seasons together; 0 for what the processor and the memory can take.
@@ -331,9 +331,9 @@ public class IntroDetectionOptions
     public int DecodersAtOnce { get; set; }
 
     /// <summary>
-    /// Gets or sets how many seasons are analyzed at the same time.
+    /// Gets or sets how many seasons are analyzed at the same time; 0 for what the drives and the processor can take.
     /// </summary>
-    public int SeasonsAtOnce { get; set; } = 2;
+    public int SeasonsAtOnce { get; set; }
 
     /// <summary>
     /// Gets or sets how many threads ffmpeg uses for each file; 0 shares the processor between the files decoded at the same time.
@@ -351,9 +351,10 @@ public class IntroDetectionOptions
     public ProcessPriorityClass ProcessPriority { get; set; } = ProcessPriorityClass.BelowNormal;
 
     /// <summary>
-    /// Gets or sets a value indicating whether pictures are decoded by the graphics card.
+    /// Gets or sets a value indicating whether pictures are decoded by the graphics card, when there is one that can.
+    /// It had another name while it was off by default, so that a saved "off" nobody chose does not stay.
     /// </summary>
-    public bool HardwareDecoding { get; set; }
+    public bool UseGraphicsCard { get; set; } = true;
 
     /// <summary>
     /// Gets or sets after how many seconds the skip button hides; 0 to let it stay.

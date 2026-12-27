@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using MediaBrowser.Controller.IO;
 
 namespace Emby.Server.Implementations.Library.Segments;
 
@@ -20,7 +21,7 @@ internal sealed class AnalysisLimits : IDisposable
     /// <param name="card">Whether the graphics card decodes the pictures.</param>
     public AnalysisLimits(int files, int decoders, bool card)
     {
-        Files = new(files);
+        Files = MachineLimits.ReadTurns(files);
         Decoders = new(decoders);
         Pictures = card ? new(OnCard) : Decoders;
         Listening = new(files);
@@ -31,7 +32,7 @@ internal sealed class AnalysisLimits : IDisposable
     }
 
     /// <summary>
-    /// Gets what limits how many files are read from the disk.
+    /// Gets what limits how many files are read from the disk, also by other tasks.
     /// </summary>
     public SemaphoreSlim Files { get; }
 
@@ -64,7 +65,6 @@ internal sealed class AnalysisLimits : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
-        Files.Dispose();
         Decoders.Dispose();
         Pictures.Dispose();
         Listening.Dispose();

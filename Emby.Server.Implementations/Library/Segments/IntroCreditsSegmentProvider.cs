@@ -18,6 +18,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.MediaSegments;
@@ -458,11 +459,11 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
 
         var started = DateTime.UtcNow;
         var options = Options;
-        var filesAtOnce = Math.Clamp(options.FilesAtOnce, 1, 8);
+        var filesAtOnce = MachineLimits.FilesAtOnce(options);
         var analyzer = new SeasonAnalyzer(
             new FfmpegSampleReader(_mediaEncoder, options, _logger),
             _logger,
-            _limits.GetOrAdd((filesAtOnce, FfmpegSampleReader.DecodersAtOnce(options), FfmpegSampleReader.UsesCard(options, _mediaEncoder)), n => new AnalysisLimits(n.Files, n.Decoders, n.Card)),
+            _limits.GetOrAdd((filesAtOnce, MachineLimits.DecodersAtOnce(options), FfmpegSampleReader.UsesCard(options, _mediaEncoder)), n => new AnalysisLimits(n.Files, n.Decoders, n.Card)),
             settings,
             new FileFingerprintStore(Path.Join(Folder, "fingerprints"), settings.SearchMinutes, settings.SearchPercent),
             Trace);

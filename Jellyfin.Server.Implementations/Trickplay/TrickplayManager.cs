@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -49,9 +50,8 @@ public partial class TrickplayManager : ITrickplayManager
     private readonly IPathManager _pathManager;
     private readonly IServiceProvider _serviceProvider;
 
-    // ponytail: by processor count only; make it a setting if a machine needs another number
-    private static readonly int _concurrency = Math.Clamp(Environment.ProcessorCount / 4, 1, 3);
-    private static readonly AsyncNonKeyedLocker _resourcePool = new(_concurrency);
+    // One for every number that was chosen since the start
+    private static readonly ConcurrentDictionary<int, AsyncNonKeyedLocker> _resourcePools = new();
     private static readonly string[] _trickplayImgExtensions = [".jpg"];
 
     // A failure can also come from a full disk or a share that was away, so it does not count forever
@@ -95,7 +95,7 @@ public partial class TrickplayManager : ITrickplayManager
     }
 
     /// <inheritdoc />
-    public int Concurrency => _concurrency;
+    public int Concurrency => MachineLimits.PreviewsAtOnce(_config.Configuration.TrickplayOptions);
 
     /// <inheritdoc />
     public async Task MoveGeneratedTrickplayDataAsync(Video video, LibraryOptions libraryOptions, CancellationToken cancellationToken)
@@ -412,7 +412,7 @@ public partial class TrickplayManager : ITrickplayManager
         var failureMarker = string.Empty;
         var mediaSignature = string.Empty;
 
-        using (await _resourcePool.LockAsync(cancellationToken).ConfigureAwait(false))
+        using (await _resourcePools.GetOrAdd(Concurrency, n => new AsyncNonKeyedLocker(n)).LockAsync(cancellationToken).ConfigureAwait(false))
         {
             try
             {

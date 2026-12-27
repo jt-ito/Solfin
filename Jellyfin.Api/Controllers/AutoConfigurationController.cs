@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -8,7 +9,9 @@ using Jellyfin.Api.Models.AutoConfigurationDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Model.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -73,6 +76,36 @@ public class AutoConfigurationController : BaseJellyfinApiController
         _configurationManager.SaveConfiguration();
         _configurationManager.SaveConfiguration("encoding", encoding);
         return Ok(applied);
+    }
+
+    /// <summary>
+    /// Gets how much this machine does at the same time when that is left to the server, so that a page can warn about more.
+    /// </summary>
+    /// <response code="200">The numbers and what they are based on.</response>
+    /// <returns>The numbers and what they are based on.</returns>
+    [HttpGet("Limits")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<MachineLimitsDto> GetLimits()
+    {
+        // What was chosen for the others counts, as the numbers depend on each other
+        var chosen = _configurationManager.Configuration.IntroDetectionOptions;
+        return new MachineLimitsDto
+        {
+            Automatic = new Dictionary<string, int>
+            {
+                [nameof(chosen.FilesAtOnce)] = MachineLimits.FilesAtOnce(new()),
+                [nameof(chosen.DecodersAtOnce)] = MachineLimits.DecodersAtOnce(new()),
+                [nameof(chosen.SeasonsAtOnce)] = MachineLimits.SeasonsAtOnce(new() { FilesAtOnce = chosen.FilesAtOnce, DecodersAtOnce = chosen.DecodersAtOnce }),
+                [nameof(chosen.FfmpegThreads)] = MachineLimits.FfmpegThreads(new() { DecodersAtOnce = chosen.DecodersAtOnce }),
+                [nameof(TrickplayOptions.VideosAtOnce)] = MachineLimits.PreviewsAtOnce(new()),
+                [nameof(ServerConfiguration.LibraryScanFanoutConcurrency)] = Math.Max(1, Environment.ProcessorCount - 3),
+                [nameof(ServerConfiguration.ParallelImageEncodingLimit)] = Environment.ProcessorCount
+            },
+            DriveSpeeds = MachineLimits.DriveSpeeds.ToDictionary(s => s.Key.ToString(CultureInfo.InvariantCulture), s => (int)(s.Value / 1e6)),
+            Threads = MachineLimits.Threads,
+            MemoryGb = (int)Math.Round(MachineLimits.Memory / (double)(1 << 30)),
+            GraphicsCard = MachineLimits.HasNvidia && _mediaEncoder.SupportsHwaccel("cuda")
+        };
     }
 
     private SystemProfileDto Detect()

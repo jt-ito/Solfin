@@ -7,6 +7,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging;
@@ -49,25 +50,7 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
     /// <param name="mediaEncoder">The media encoder.</param>
     /// <returns>Whether it does.</returns>
     public static bool UsesCard(IntroDetectionOptions options, IMediaEncoder mediaEncoder)
-        => options.HardwareDecoding && mediaEncoder.SupportsHwaccel("cuda");
-
-    /// <summary>
-    /// How much is decoded at the same time.
-    /// </summary>
-    /// <param name="options">The options.</param>
-    /// <returns>What they say, or else what this computer can take: two threads and two gigabytes for each.</returns>
-    public static int DecodersAtOnce(IntroDetectionOptions options)
-        => DecodersAtOnce(options.DecodersAtOnce, Environment.ProcessorCount, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
-
-    /// <summary>
-    /// How much is decoded at the same time.
-    /// </summary>
-    /// <param name="wanted">What the options say; 0 for automatic.</param>
-    /// <param name="cores">How many threads the processor has.</param>
-    /// <param name="memory">How much memory there is, in bytes.</param>
-    /// <returns>The number, from 1 to 16.</returns>
-    internal static int DecodersAtOnce(int wanted, int cores, long memory)
-        => wanted > 0 ? Math.Min(wanted, 16) : (int)Math.Clamp(Math.Min(cores / 2, memory >> 31), 1, 8);
+        => options.UseGraphicsCard && MachineLimits.HasNvidia && mediaEncoder.SupportsHwaccel("cuda");
 
     /// <inheritdoc />
     public async Task<bool> WarmAsync(string path, double from, double to, CancellationToken cancellationToken)
@@ -186,7 +169,7 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
             path,
             startSeconds,
             lengthSeconds,
-            exact ? Decoding() : [.. Decoding(), "-skip_frame", "nokey"],
+            exact ? Decoding() : ["-skip_frame", "nokey"],
             ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "fps=1:start_time=0,scale=64:36:flags=area,format=gray", "-f", "rawvideo"],
             cancellationToken).ConfigureAwait(false);
 
@@ -239,13 +222,12 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
         return result;
     }
 
-    private string[] Decoding() => _options.HardwareDecoding ? ["-hwaccel", "auto"] : [];
+    private string[] Decoding() => UsesCard(_options, _mediaEncoder) ? ["-hwaccel", "cuda"] : [];
 
     private Task<byte[]> RunAsync(string path, double startSeconds, double lengthSeconds, string[] inputArguments, string[] outputArguments, CancellationToken cancellationToken)
     {
         // Left to itself every ffmpeg takes the whole processor
-        var share = (int)Math.Ceiling((double)Environment.ProcessorCount / DecodersAtOnce(_options));
-        string[] threads = ["-threads", (_options.FfmpegThreads > 0 ? _options.FfmpegThreads : share).ToString(CultureInfo.InvariantCulture)];
+        string[] threads = ["-threads", MachineLimits.FfmpegThreads(_options).ToString(CultureInfo.InvariantCulture)];
         return RunAsync(
             _mediaEncoder.EncoderPath,
             [

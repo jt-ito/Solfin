@@ -23,6 +23,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Extensions;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.MediaEncoding.Probing;
 using MediaBrowser.Model.Configuration;
@@ -1187,6 +1188,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
                 using (await _thumbnailResourcePool.LockAsync(cancellationToken).ConfigureAwait(false))
                 {
+                    if (keyframes is not null)
+                    {
+                        await WarmKeyframesAsync(keyframes, cancellationToken).ConfigureAwait(false);
+                    }
+
                     StartProcess(processWrapper);
 
                     // Set process priority
@@ -1266,6 +1272,27 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
 
                 return targetDirectory;
+            }
+        }
+
+        // Key frames are read from all over the file, which a hard drive only does well for one file at a time. They are read into
+        // the file cache of the system, so that nobody waits for the drive while ffmpeg decodes them.
+        private async Task WarmKeyframesAsync(MatroskaKeyframeSource keyframes, CancellationToken cancellationToken)
+        {
+            var turns = MachineLimits.ReadTurns(_serverConfig.Configuration.IntroDetectionOptions);
+            await turns.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await Task.Run(() => keyframes.CopyTo(Stream.Null, cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException)
+            {
+                // Reading them for ffmpeg runs into the same, and that is where it is dealt with
+                _logger.LogDebug(ex, "Stopped reading key frames");
+            }
+            finally
+            {
+                turns.Release();
             }
         }
 

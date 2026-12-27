@@ -159,6 +159,7 @@ namespace Jellyfin.Server
             services.AddHostedService<NfoUserDataSaver>();
             services.AddHostedService<LibraryChangedNotifier>();
             services.AddHostedService<NewVideosHost>();
+            services.AddHostedService<DriveSpeedHost>();
             services.AddHostedService<UserDataChangeNotifier>();
             services.AddHostedService<RecordingNotifier>();
             services.AddHostedService<DeviceAccessHost>();

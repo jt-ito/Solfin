@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Library.Segments;
 using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Controller.IO;
+using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -264,15 +266,35 @@ public class SeasonAnalyzerTests
     }
 
     [Theory]
-    [InlineData(0, 8, 32, 4)]
-    [InlineData(0, 2, 32, 1)]
-    [InlineData(0, 1, 1, 1)]
-    [InlineData(0, 16, 4, 2)]
-    [InlineData(0, 64, 256, 8)]
-    [InlineData(6, 2, 1, 6)]
-    [InlineData(99, 8, 32, 16)]
-    public void DecodersAtOnce_IsWhatTheComputerCanTake(int wanted, int cores, long gigabytes, int expected)
-        => Assert.Equal(expected, FfmpegSampleReader.DecodersAtOnce(wanted, cores, gigabytes << 30));
+    [InlineData(8, 32, 4, 2, 2)]
+    [InlineData(2, 32, 1, 1, 1)]
+    [InlineData(1, 1, 1, 1, 1)]
+    [InlineData(16, 4, 2, 2, 2)]
+    [InlineData(64, 256, 8, 2, 3)]
+    public void Automatic_IsWhatTheComputerCanTake(int threads, long gigabytes, int decoders, int seasons, int previews)
+    {
+        Assert.Equal(decoders, MachineLimits.DecodersFor(threads, gigabytes << 30));
+        Assert.Equal(seasons, MachineLimits.SeasonsFor(1, decoders));
+        Assert.Equal(previews, MachineLimits.PreviewsFor(threads, gigabytes << 30));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1, 100, 25, 20)] // Hard drive
+    [InlineData(1, 500, 520, 510)] // Full speed already
+    [InlineData(2, 100, 190, 200)]
+    [InlineData(4, 500, 900, 1700)]
+    [InlineData(4, 100, 110, 150)]
+    public void BestFilesAtOnce_IsMoreOnlyWhenItIsFaster(int expected, params int[] speeds)
+        => Assert.Equal(expected, MachineLimits.BestFilesAtOnce(speeds.Select((s, i) => (Files: 1 << i, Speed: (double)s)).ToDictionary(s => s.Files, s => s.Speed)));
+
+    [Fact]
+    public void WhatTheUserWants_ComesFirst()
+    {
+        var options = new IntroDetectionOptions { FilesAtOnce = 5, SeasonsAtOnce = 99, DecodersAtOnce = 12, FfmpegThreads = 7 };
+
+        Assert.Equal((5, 8, 12, 7), (MachineLimits.FilesAtOnce(options), MachineLimits.SeasonsAtOnce(options), MachineLimits.DecodersAtOnce(options), MachineLimits.FfmpegThreads(options)));
+    }
 
     [Fact]
     public async Task AnalyzeAsync_OneEpisode_FindsNothing()

@@ -10,6 +10,7 @@ using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Model.Globalization;
@@ -118,7 +119,7 @@ public class MediaSegmentExtractionTask : IScheduledTask
         }
 
         // Seasons side by side; the episodes of one season in turn, as the first one analyzes all of them
-        var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(_configurationManager.Configuration.IntroDetectionOptions.SeasonsAtOnce, 1, 8), CancellationToken = cancellationToken };
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = MachineLimits.SeasonsAtOnce(_configurationManager.Configuration.IntroDetectionOptions), CancellationToken = cancellationToken };
         await Parallel.ForEachAsync(Seasons(), parallel, async (group, token) =>
         {
             // The first episode of a season takes as long as the whole season, so progress is counted along the way

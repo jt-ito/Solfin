@@ -11,7 +11,7 @@ public class TrickplayOptions
     /// <summary>
     /// Gets or sets a value indicating whether or not to use HW acceleration.
     /// </summary>
-    public bool EnableHwAcceleration { get; set; } = false;
+    public bool EnableHwAcceleration { get; set; } = true;
 
     /// <summary>
     /// Gets or sets a value indicating whether or not to use HW accelerated MJPEG encoding.
@@ -68,6 +68,11 @@ public class TrickplayOptions
     /// Gets or sets the number of threads to be used by ffmpeg.
     /// </summary>
     public int ProcessThreads { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets how many videos get their images at the same time; 0 for what the processor and the memory can take.
+    /// </summary>
+    public int VideosAtOnce { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the next run of the task makes all images again; the task turns it off when it starts.
