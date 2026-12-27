@@ -29,8 +29,9 @@ public class NewVideosHostTests
         sources.Setup(s => s.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
         BaseItem.MediaSourceManager = sources.Object;
 
-        var known = new Episode { Id = Guid.NewGuid(), Path = "/tv/1.mkv", RunTimeTicks = 1 };
-        var added = new Episode { Id = Guid.NewGuid(), Path = "/tv/2.mkv", RunTimeTicks = 1, SeasonId = Guid.NewGuid() };
+        var season = Guid.NewGuid();
+        var known = new Episode { Id = Guid.NewGuid(), Path = "/tv/1.mkv", RunTimeTicks = 1, SeasonId = season };
+        var added = new Episode { Id = Guid.NewGuid(), Path = "/tv/2.mkv", RunTimeTicks = 1, SeasonId = season };
         var library = new Mock<ILibraryManager>();
         library.Setup(l => l.GetItemById(added.Id)).Returns(added);
         library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([known, added]);

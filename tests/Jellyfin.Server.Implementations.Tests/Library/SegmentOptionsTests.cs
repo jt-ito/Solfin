@@ -6,11 +6,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Library.Segments;
 using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaSegments;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.Library;
@@ -127,5 +130,20 @@ public class SegmentOptionsTests
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [Fact]
+    public void EpisodesOf_WithoutSeasonFolder_FindsThoseOfTheSeasonInOrder()
+    {
+        // The parent of episodes directly in the folder of the series is the series
+        var season = new Season { Id = Guid.NewGuid(), SeriesId = Guid.NewGuid() };
+        Episode Of(Guid seasonId, int number) => new() { Id = Guid.NewGuid(), ParentId = season.SeriesId, SeasonId = seasonId, IndexNumber = number };
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetItemById(season.Id)).Returns(season);
+        library.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([]);
+        library.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.AncestorIds.Contains(season.SeriesId))))
+            .Returns([Of(season.Id, 2), Of(Guid.NewGuid(), 1), Of(season.Id, 1)]);
+
+        Assert.Equal([1, 2], IntroCreditsSegmentProvider.EpisodesOf(library.Object, season.Id).Select(e => e.IndexNumber!.Value));
     }
 }

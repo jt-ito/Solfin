@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Library.Segments;
 using Emby.Server.Implementations.ScheduledTasks.Tasks;
-using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -180,7 +179,7 @@ public sealed class NewVideosHost : BackgroundService
             // What is found in a new episode can also complete the others of its season, which are remembered and take no time
             var seasons = videos.OfType<Episode>().Select(e => e.SeasonId).Where(id => !id.Equals(Guid.Empty)).Distinct().ToList();
             var items = seasons
-                .SelectMany(id => _libraryManager.GetItemList(new InternalItemsQuery { ParentId = id, IncludeItemTypes = [BaseItemKind.Episode], IsVirtualItem = false }))
+                .SelectMany(id => IntroCreditsSegmentProvider.EpisodesOf(_libraryManager, id))
                 .Concat(videos)
                 .DistinctBy(i => i.Id);
             foreach (var item in items)

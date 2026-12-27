@@ -120,6 +120,26 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
             _ => false
         };
 
+    /// <summary>
+    /// Gets the episodes of a season. Those that lie directly in the folder of the series are not children of their season, so
+    /// they are looked for in the series.
+    /// </summary>
+    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="seasonId">The season.</param>
+    /// <returns>The episodes, in order.</returns>
+    internal static IEnumerable<Episode> EpisodesOf(ILibraryManager libraryManager, Guid seasonId)
+        => libraryManager
+            .GetItemList(new InternalItemsQuery
+            {
+                AncestorIds = [libraryManager.GetItemById(seasonId) is Season { SeriesId: var seriesId } && !seriesId.Equals(Guid.Empty) ? seriesId : seasonId],
+                IncludeItemTypes = [BaseItemKind.Episode],
+                IsVirtualItem = false,
+                Recursive = true
+            })
+            .OfType<Episode>()
+            .Where(e => e.SeasonId.Equals(seasonId))
+            .OrderBy(e => e.IndexNumber);
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<MediaSegmentDto>> GetMediaSegments(MediaSegmentGenerationRequest request, CancellationToken cancellationToken)
     {
@@ -385,15 +405,7 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var own = libraryManager
-                .GetItemList(new InternalItemsQuery
-                {
-                    ParentId = seasonId,
-                    IncludeItemTypes = [BaseItemKind.Episode],
-                    IsVirtualItem = false,
-                    Recursive = false
-                })
-                .OfType<Episode>()
+            var own = EpisodesOf(libraryManager, seasonId)
                 .Where(e => e.IsFileProtocol && e.RunTimeTicks > 0 && File.Exists(e.Path))
                 .ToList();
 
