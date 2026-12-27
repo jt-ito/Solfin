@@ -51,7 +51,7 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
     private readonly ILogger<IntroCreditsSegmentProvider> _logger;
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _seasonLocks = new();
     private readonly ConcurrentDictionary<Guid, SeasonResult> _results = new();
-    private readonly ConcurrentDictionary<int, SemaphoreSlim> _readGates = new();
+    private readonly ConcurrentDictionary<(int Files, int Decoders, bool Card), AnalysisLimits> _limits = new();
     private readonly Lazy<string> _folder;
 
     /// <summary>
@@ -220,7 +220,7 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
     /// <inheritdoc />
     public void Dispose()
     {
-        foreach (var gate in _seasonLocks.Values.Concat(_readGates.Values))
+        foreach (var gate in _seasonLocks.Values.Concat<IDisposable>(_limits.Values))
         {
             gate.Dispose();
         }
@@ -462,7 +462,7 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
         var analyzer = new SeasonAnalyzer(
             new FfmpegSampleReader(_mediaEncoder, options, _logger),
             _logger,
-            _readGates.GetOrAdd(filesAtOnce, n => new SemaphoreSlim(n)),
+            _limits.GetOrAdd((filesAtOnce, FfmpegSampleReader.DecodersAtOnce(options), FfmpegSampleReader.UsesCard(options, _mediaEncoder)), n => new AnalysisLimits(n.Files, n.Decoders, n.Card)),
             settings,
             new FileFingerprintStore(Path.Join(Folder, "fingerprints"), settings.SearchMinutes, settings.SearchPercent),
             Trace);

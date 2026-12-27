@@ -12,6 +12,17 @@ namespace Emby.Server.Implementations.Library.Segments;
 internal interface IMediaSampleReader
 {
     /// <summary>
+    /// Has a part of a file read from the disk into memory, so that decoding it after that does not wait for the disk. This way
+    /// a hard drive reads one file at a time while several are decoded.
+    /// </summary>
+    /// <param name="path">The file.</param>
+    /// <param name="from">Where the part starts, as a share of the file from 0 to 1.</param>
+    /// <param name="to">Where it ends.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>Whether it was; not when it is too large to keep in memory.</returns>
+    Task<bool> WarmAsync(string path, double from, double to, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Reads some of the sound of a file.
     /// </summary>
     /// <param name="path">The file.</param>
@@ -23,14 +34,15 @@ internal interface IMediaSampleReader
     Task<short[]> ReadAudioAsync(string path, double startSeconds, double lengthSeconds, int stream, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Reads one small picture hash for every second of some of the video of a file.
+    /// Reads small picture hashes, a few for every second, of some of the video of a file.
     /// </summary>
     /// <param name="path">The file.</param>
     /// <param name="startSeconds">Where to start.</param>
     /// <param name="lengthSeconds">How much to read.</param>
+    /// <param name="perSecond">How many hashes for every second.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The hashes; none when the video could not be read.</returns>
-    Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, int perSecond, CancellationToken cancellationToken);
 
     /// <summary>
     /// Reads how much of the picture is black in every second of some of the video of a file.

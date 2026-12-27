@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -27,9 +28,15 @@ internal sealed class SeasonAnalyzer
     private const int MaxPartnersEachSide = 3;
     private const int MaxVideoChecks = 5;
 
+    // It has to be the same moment in both episodes, and one picture a second can hit a flash; decoding takes as long for more
+    private const int PicturesPerSecond = 12;
+
+    // More than asked for is read of the pictures: the others ask for nearly the same stretch
+    private const double PicturesAroundSeconds = 10;
+
     private readonly IMediaSampleReader _reader;
     private readonly ILogger _logger;
-    private readonly SemaphoreSlim _gate;
+    private readonly AnalysisLimits _limits;
     private readonly DetectionSettings _settings;
     private readonly SegmentRules _intro;
     private readonly SegmentRules _outro;
@@ -41,15 +48,15 @@ internal sealed class SeasonAnalyzer
     /// </summary>
     /// <param name="reader">What reads the sound and the pictures of the files.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="gate">What limits how many files are read at the same time, also by others.</param>
+    /// <param name="limits">How much is done at the same time, together with the other seasons.</param>
     /// <param name="settings">What to look for.</param>
     /// <param name="store">Where the fingerprints are kept between analyses, if anywhere.</param>
     /// <param name="trace">Told everything that is looked at and decided, line by line, so that it can be checked afterwards.</param>
-    public SeasonAnalyzer(IMediaSampleReader reader, ILogger logger, SemaphoreSlim gate, DetectionSettings settings, IFingerprintStore? store = null, Action<string>? trace = null)
+    public SeasonAnalyzer(IMediaSampleReader reader, ILogger logger, AnalysisLimits limits, DetectionSettings settings, IFingerprintStore? store = null, Action<string>? trace = null)
     {
         _reader = reader;
         _logger = logger;
-        _gate = gate;
+        _limits = limits;
         _settings = settings;
         _intro = new(MediaSegmentType.Intro, settings.MinIntroSeconds, settings.MaxIntroSeconds);
         _outro = new(MediaSegmentType.Outro, settings.MinCreditsSeconds, settings.MaxCreditsSeconds);
@@ -82,8 +89,18 @@ internal sealed class SeasonAnalyzer
         var stepsDone = 0;
         void Step() => progress?.Invoke((double)Interlocked.Increment(ref stepsDone) / steps);
 
-        var intros = compareIntros ? await FingerprintAsync(episodes, atStart: true, Step, cancellationToken).ConfigureAwait(false) : null;
-        var outros = compareCredits ? await FingerprintAsync(episodes, atStart: false, Step, cancellationToken).ConfigureAwait(false) : null;
+        AudioFingerprint[]? intros;
+        AudioFingerprint[]? outros;
+        await _limits.Listening.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            intros = compareIntros ? await FingerprintAsync(episodes, atStart: true, Step, cancellationToken).ConfigureAwait(false) : null;
+            outros = compareCredits ? await FingerprintAsync(episodes, atStart: false, Step, cancellationToken).ConfigureAwait(false) : null;
+        }
+        finally
+        {
+            _limits.Listening.Release();
+        }
 
         var nothing = new DetectedSegment?[episodes.Count];
         var introFound = intros is null ? nothing : await FindAsync(episodes, intros, _intro, Step, cancellationToken).ConfigureAwait(false);
@@ -170,30 +187,27 @@ internal sealed class SeasonAnalyzer
         var prints = new AudioFingerprint[episodes.Count];
         await Task.WhenAll(episodes.Select(async (episode, index) =>
         {
-            await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
+            var (start, length) = (WindowStart(episode, atStart), WindowLength(episode, atStart));
+            var print = _store?.Load(episode, atStart);
+            var cached = print is not null;
+            if (print is null)
             {
-                var print = _store?.Load(episode, atStart);
-                var cached = print is not null;
-                if (print is null)
+                print = await InTurnAsync(
+                    (_limits.SoundInLine, _limits.Decoders),
+                    episode,
+                    start,
+                    length,
+                    async () => AudioFingerprint.Create(await _reader.ReadAudioAsync(episode.Path, start, length, episode.AudioStream, cancellationToken).ConfigureAwait(false)),
+                    cancellationToken).ConfigureAwait(false);
+                if (print.Hashes.Length > 0)
                 {
-                    var samples = await _reader.ReadAudioAsync(episode.Path, WindowStart(episode, atStart), WindowLength(episode, atStart), episode.AudioStream, cancellationToken).ConfigureAwait(false);
-                    print = AudioFingerprint.Create(samples);
-                    if (print.Hashes.Length > 0)
-                    {
-                        _store?.Save(episode, atStart, print);
-                    }
+                    _store?.Save(episode, atStart, print);
                 }
-
-                prints[index] = print;
-                var loud = print.Valid.Count(v => v);
-                _trace(FormattableString.Invariant($"{Label(episode)} {(atStart ? "start" : "end")} {Clock(WindowStart(episode, atStart))}-{Clock(WindowStart(episode, atStart) + WindowLength(episode, atStart))}: {print.Hashes.Length} hashes, {loud} with sound{(cached ? ", from earlier" : string.Empty)}{(print.Hashes.Length == 0 ? "  <-- NO AUDIO WAS READ" : string.Empty)}"));
-            }
-            finally
-            {
-                _gate.Release();
             }
 
+            prints[index] = print;
+            var loud = print.Valid.Count(v => v);
+            _trace(FormattableString.Invariant($"{Label(episode)} {(atStart ? "start" : "end")} {Clock(start)}-{Clock(start + length)}: {print.Hashes.Length} hashes, {loud} with sound{(cached ? ", from earlier" : string.Empty)}{(print.Hashes.Length == 0 ? "  <-- NO AUDIO WAS READ" : string.Empty)}"));
             step();
         })).ConfigureAwait(false);
 
@@ -211,30 +225,41 @@ internal sealed class SeasonAnalyzer
         var minHashes = (int)(rules.MinSeconds / AudioFingerprint.SecondsPerHash);
 
         // What each pair of episodes shares, worked out once for both of them
-        var pairs = new Dictionary<(int, int), IReadOnlyList<SegmentMatcher.SharedRun>>();
+        var pairs = new ConcurrentDictionary<(int A, int B), IReadOnlyList<SegmentMatcher.SharedRun>>();
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, episodes.Count).Where(i => episodes[i].IsWanted).SelectMany(i => PartnersOf(i, episodes.Count).Select(p => (A: Math.Min(i, p), B: Math.Max(i, p)))).Distinct(),
+            cancellationToken,
+            async (pair, token) => pairs[pair] = await DecodeAsync(
+                _limits.Decoders,
+                () => Task.FromResult(SegmentMatcher.FindRuns(prints[pair.A], prints[pair.B], minHashes, MaxOffsetHashes, _settings.MaxBitDifference, (int)Math.Round(_settings.MaxGapSeconds / AudioFingerprint.SecondsPerHash))),
+                token).ConfigureAwait(false)).ConfigureAwait(false);
+
         IEnumerable<SegmentMatcher.SharedRun> Shared(int a, int b)
         {
-            var key = a < b ? (a, b) : (b, a);
-            if (!pairs.TryGetValue(key, out var runs))
-            {
-                runs = SegmentMatcher.FindRuns(prints[key.Item1], prints[key.Item2], minHashes, MaxOffsetHashes, _settings.MaxBitDifference, (int)Math.Round(_settings.MaxGapSeconds / AudioFingerprint.SecondsPerHash));
-                pairs[key] = runs;
-            }
+            var runs = pairs[(Math.Min(a, b), Math.Max(a, b))];
 
             // Seen from the episode asked for
             return a < b ? runs : runs.Select(r => new SegmentMatcher.SharedRun(r.StartB, r.StartA, r.Length));
         }
 
         var result = new DetectedSegment?[episodes.Count];
-        for (var i = 0; i < episodes.Count; i++)
+        var strips = episodes.Select(e => new PictureStrips(this, e)).ToArray();
+        var lines = new List<string>[episodes.Count];
+        await Task.WhenAll(Enumerable.Range(0, episodes.Count).Select(FindInAsync)).ConfigureAwait(false);
+        lines.SelectMany(l => l).ToList().ForEach(_trace);
+        return result;
+
+        async Task FindInAsync(int i)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            // Told afterwards, so that the episodes are not mixed up
+            lines[i] = [];
+            var trace = lines[i].Add;
 
             // Only there to compare with
             if (!episodes[i].IsWanted)
             {
                 step();
-                continue;
+                return;
             }
 
             var partners = PartnersOf(i, episodes.Count);
@@ -249,26 +274,26 @@ internal sealed class SeasonAnalyzer
             foreach (var lenient in new[] { false, true })
             {
                 var agreements = SegmentMatcher.ChooseAgreements(runs, partners.Count, lenient);
-                _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: compared with {partners.Count} episodes, {runs.Count} shared stretches, {agreements.Count} that {(lenient ? "any other shares (second look)" : "most agree on")}"));
+                trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: compared with {partners.Count} episodes, {runs.Count} shared stretches, {agreements.Count} that {(lenient ? "any other shares (second look)" : "most agree on")}"));
                 foreach (var agreement in agreements)
                 {
                     var start = WindowStart(episodes[i], atStart) + (agreement.Start * AudioFingerprint.SecondsPerHash);
                     var end = WindowStart(episodes[i], atStart) + (agreement.End * AudioFingerprint.SecondsPerHash);
 
-                    _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: candidate {Clock(start)}-{Clock(end)} by sound, shared with {agreement.Supporters.Count} of {partners.Count}"));
-                    var verified = await VerifyWithPicturesAsync(episodes, i, atStart, agreement, (start, end), rules, lenient, cancellationToken).ConfigureAwait(false);
+                    trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: candidate {Clock(start)}-{Clock(end)} by sound, shared with {agreement.Supporters.Count} of {partners.Count}"));
+                    var verified = await VerifyWithPicturesAsync(episodes, strips, i, atStart, agreement, (start, end), rules, lenient, trace, cancellationToken).ConfigureAwait(false);
                     if (verified is null)
                     {
-                        _trace("    rejected: the pictures are not the same in the other episodes");
+                        trace("    rejected: the pictures are not the same in the other episodes");
                         _logger.LogDebug("The {Type} found in {Path} is not the same scene in the other episodes, so it is left out", rules.Type, episodes[i].Path);
                         continue;
                     }
 
-                    var segment = Finish(episodes[i], rules, verified.Value.Start, verified.Value.End);
+                    var segment = Finish(episodes[i], rules, verified.Value.Start, verified.Value.End, trace);
                     if (segment is not null)
                     {
                         result[i] = segment;
-                        _trace(FormattableString.Invariant($"    ACCEPTED {rules.Type} {Clock(segment.StartSeconds)}-{Clock(segment.EndSeconds)}"));
+                        trace(FormattableString.Invariant($"    ACCEPTED {rules.Type} {Clock(segment.StartSeconds)}-{Clock(segment.EndSeconds)}"));
                         break;
                     }
                 }
@@ -281,31 +306,30 @@ internal sealed class SeasonAnalyzer
 
             if (result[i] is null)
             {
-                _trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: nothing found"));
+                trace(FormattableString.Invariant($"{Label(episodes[i])} {rules.Type}: nothing found"));
             }
 
             step();
         }
-
-        return result;
     }
 
     // Checks the pictures of the stretch against the other episodes that share it, and cuts it down to the part where they
     // look alike. Null when they never do.
     private async Task<(double Start, double End)?> VerifyWithPicturesAsync(
         IReadOnlyList<EpisodeFile> episodes,
+        PictureStrips[] strips,
         int index,
         bool atStart,
         SegmentMatcher.Agreement agreement,
         (double Start, double End) audio,
         SegmentRules rules,
         bool picturesRequired,
+        Action<string> trace,
         CancellationToken cancellationToken)
     {
         var episode = episodes[index];
         var checkedAny = false;
         (double Start, double End)? best = null;
-        ((double From, double Length) Window, IReadOnlyList<ulong> Pictures)? ownRead = null;
 
         foreach (var supporter in agreement.Supporters.Take(MaxVideoChecks))
         {
@@ -323,34 +347,29 @@ internal sealed class SeasonAnalyzer
             var length = Math.Floor(to - from);
             if (length < rules.MinSeconds)
             {
-                _trace(FormattableString.Invariant($"    vs {Label(other)}: too little of it overlaps to compare pictures"));
+                trace(FormattableString.Invariant($"    vs {Label(other)}: too little of it overlaps to compare pictures"));
                 continue;
             }
 
-            // Mostly the same stretch for every other episode it is compared with
-            if (ownRead?.Window != (from, length))
-            {
-                ownRead = ((from, length), await ReadPicturesAsync(episode.Path, from, length, cancellationToken).ConfigureAwait(false));
-            }
-
-            var own = ownRead!.Value.Pictures;
-            var their = await ReadPicturesAsync(other.Path, from + shift, length, cancellationToken).ConfigureAwait(false);
-            if (own.Count < length / 2 || their.Count < length / 2)
+            var ownRead = strips[index].GetAsync(from, length, cancellationToken);
+            var their = await strips[supporter.Partner].GetAsync(from + shift, length, cancellationToken).ConfigureAwait(false);
+            var own = await ownRead.ConfigureAwait(false);
+            if (own.Count < length * PicturesPerSecond / 2 || their.Count < length * PicturesPerSecond / 2)
             {
                 // The pictures could not be read, which says nothing about the scene
-                _trace(FormattableString.Invariant($"    vs {Label(other)}: pictures could not be read ({own.Count} and {their.Count} of {length})"));
+                trace(FormattableString.Invariant($"    vs {Label(other)}: pictures could not be read ({own.Count} and {their.Count} of {length * PicturesPerSecond})"));
                 continue;
             }
 
             checkedAny = true;
-            var scene = SegmentMatcher.FindLongestSameScene(own, their);
+            var scene = SegmentMatcher.FindLongestSameScene(own, their, PicturesPerSecond);
             if (scene is null)
             {
-                _trace(FormattableString.Invariant($"    vs {Label(other)}: the pictures never look alike"));
+                trace(FormattableString.Invariant($"    vs {Label(other)}: the pictures never look alike"));
                 continue;
             }
 
-            _trace(FormattableString.Invariant($"    vs {Label(other)}: same pictures {Clock(from + scene.Value.Start)}-{Clock(from + scene.Value.Start + scene.Value.Length)}"));
+            trace(FormattableString.Invariant($"    vs {Label(other)}: same pictures {Clock(from + scene.Value.Start)}-{Clock(from + scene.Value.Start + scene.Value.Length)}"));
 
             var start = Math.Max(from + scene.Value.Start, audio.Start);
             var end = Math.Min(from + scene.Value.Start + scene.Value.Length, audio.End);
@@ -382,19 +401,46 @@ internal sealed class SeasonAnalyzer
         return checkedAny ? best : (picturesRequired ? null : audio);
     }
 
-    private Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double start, double length, CancellationToken cancellationToken)
-        => InTurnAsync(() => _reader.ReadPicturesAsync(path, start, length, cancellationToken), cancellationToken);
+    // The disk reads one file at a time (or as many as the settings say) into memory, from where several are decoded
+    private Task<T> InTurnAsync<T>(EpisodeFile episode, double start, double length, Func<Task<T>> read, CancellationToken cancellationToken)
+        => InTurnAsync((_limits.PicturesInLine, _limits.Decoders), episode, start, length, read, cancellationToken);
 
-    private async Task<T> InTurnAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
+    private async Task<T> InTurnAsync<T>((SemaphoreSlim Line, SemaphoreSlim Decoders) limits, EpisodeFile episode, double start, double length, Func<Task<T>> read, CancellationToken cancellationToken)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await limits.Line.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await read().ConfigureAwait(false);
+            await _limits.Files.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (!await _reader.WarmAsync(episode.Path, start / episode.DurationSeconds, (start + length) / episode.DurationSeconds, cancellationToken).ConfigureAwait(false))
+                {
+                    return await DecodeAsync(limits.Decoders, read, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _limits.Files.Release();
+            }
+
+            return await DecodeAsync(limits.Decoders, read, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            _gate.Release();
+            limits.Line.Release();
+        }
+    }
+
+    private static async Task<T> DecodeAsync<T>(SemaphoreSlim decoders, Func<Task<T>> decode, CancellationToken cancellationToken)
+    {
+        await decoders.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await decode().ConfigureAwait(false);
+        }
+        finally
+        {
+            decoders.Release();
         }
     }
 
@@ -415,7 +461,7 @@ internal sealed class SeasonAnalyzer
             var chapter = _settings.SnapToChapters ? SegmentEdges.Nearest(episode.Chapters, end, from, until) : null;
             if (chapter is null && _settings.SnapToSilence && until > from)
             {
-                var samples = await InTurnAsync(() => _reader.ReadAudioAsync(episode.Path, from, until - from, episode.AudioStream, cancellationToken), cancellationToken).ConfigureAwait(false);
+                var samples = await InTurnAsync(episode, from, until - from, () => _reader.ReadAudioAsync(episode.Path, from, until - from, episode.AudioStream, cancellationToken), cancellationToken).ConfigureAwait(false);
                 var silences = SegmentEdges.Silences(samples, _settings.SilenceDecibels, _settings.SilenceSeconds).Select(s => from + s);
                 chapter = SegmentEdges.Nearest(silences, end, from, until);
             }
@@ -423,7 +469,7 @@ internal sealed class SeasonAnalyzer
             end = chapter ?? end;
             if (_settings.SnapToKeyframe && until > from)
             {
-                var keyframes = await InTurnAsync(() => _reader.ReadKeyframesAsync(episode.Path, from, until, cancellationToken), cancellationToken).ConfigureAwait(false);
+                var keyframes = await InTurnAsync(episode, from, until - from, () => _reader.ReadKeyframesAsync(episode.Path, from, until, cancellationToken), cancellationToken).ConfigureAwait(false);
                 end = SegmentEdges.Nearest(keyframes, end, from, until) ?? end;
             }
         }
@@ -441,7 +487,7 @@ internal sealed class SeasonAnalyzer
     {
         // Something can still come after the credits
         var from = Math.Floor(Math.Max(episode.DurationSeconds * 0.5, episode.DurationSeconds - _outro.MaxSeconds - 120));
-        var darkness = await InTurnAsync(() => _reader.ReadDarknessAsync(episode.Path, from, episode.DurationSeconds - from, _settings.BlackThreshold, false, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var darkness = await InTurnAsync(episode, from, episode.DurationSeconds - from, () => _reader.ReadDarknessAsync(episode.Path, from, episode.DurationSeconds - from, _settings.BlackThreshold, false, cancellationToken), cancellationToken).ConfigureAwait(false);
         var dark = SegmentEdges.LongestDark(darkness, _settings.BlackPercent, (int)_outro.MinSeconds, (int)_outro.MaxSeconds);
         _trace(FormattableString.Invariant($"{Label(episode)} Outro: {(dark is null ? "no black credits" : $"black pictures {Clock(from + dark.Value.Start)}-{Clock(from + dark.Value.Start + dark.Value.Length)}")}"));
         if (dark is null)
@@ -454,9 +500,9 @@ internal sealed class SeasonAnalyzer
         var end = start + dark.Value.Length;
         const int Around = 12;
         var near = Math.Max(0, start - Around);
-        var exact = await InTurnAsync(() => _reader.ReadDarknessAsync(episode.Path, near, start - near + 1, _settings.BlackThreshold, true, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var exact = await InTurnAsync(episode, near, start - near + 1, () => _reader.ReadDarknessAsync(episode.Path, near, start - near + 1, _settings.BlackThreshold, true, cancellationToken), cancellationToken).ConfigureAwait(false);
         var lastBright = exact.ToList().FindLastIndex(d => d < _settings.BlackPercent);
-        return Finish(episode, _outro, exact.Count == 0 || lastBright == exact.Count - 1 ? start : near + lastBright + 1, end);
+        return Finish(episode, _outro, exact.Count == 0 || lastBright == exact.Count - 1 ? start : near + lastBright + 1, end, _trace);
     }
 
     private async Task<DetectedSegment?> RecapAsync(EpisodeFile episode, DetectedSegment? intro, CancellationToken cancellationToken)
@@ -475,7 +521,7 @@ internal sealed class SeasonAnalyzer
             var length = Math.Min(start + _settings.MaxRecapSeconds, end ?? episode.DurationSeconds) - from;
             if (length > 1)
             {
-                var darkness = await InTurnAsync(() => _reader.ReadDarknessAsync(episode.Path, from, length, _settings.BlackThreshold, true, cancellationToken), cancellationToken).ConfigureAwait(false);
+                var darkness = await InTurnAsync(episode, from, length, () => _reader.ReadDarknessAsync(episode.Path, from, length, _settings.BlackThreshold, true, cancellationToken), cancellationToken).ConfigureAwait(false);
                 for (var i = 0; i < darkness.Count; i++)
                 {
                     if (darkness[i] >= _settings.BlackPercent && from + i - start >= _settings.MinRecapSeconds)
@@ -494,7 +540,7 @@ internal sealed class SeasonAnalyzer
             : null;
     }
 
-    private DetectedSegment? Finish(EpisodeFile episode, SegmentRules rules, double start, double end)
+    private DetectedSegment? Finish(EpisodeFile episode, SegmentRules rules, double start, double end, Action<string> trace)
     {
         if (rules.Type == MediaSegmentType.Outro)
         {
@@ -518,7 +564,7 @@ internal sealed class SeasonAnalyzer
         if (length < rules.MinSeconds || length > rules.MaxSeconds)
         {
             _logger.LogDebug("Ignoring a {Type} of {Length} seconds in {Path}", rules.Type, length, episode.Path);
-            _trace(FormattableString.Invariant($"    rejected: {Clock(start)}-{Clock(end)} is {length:0} seconds, outside {rules.MinSeconds}-{rules.MaxSeconds}"));
+            trace(FormattableString.Invariant($"    rejected: {Clock(start)}-{Clock(end)} is {length:0} seconds, outside {rules.MinSeconds}-{rules.MaxSeconds}"));
             return null;
         }
 
@@ -526,4 +572,41 @@ internal sealed class SeasonAnalyzer
     }
 
     private sealed record SegmentRules(MediaSegmentType Type, double MinSeconds, double MaxSeconds);
+
+    /// <summary>
+    /// The pictures of an episode that were read. Nearly the same stretch is asked for by every episode it is compared with.
+    /// </summary>
+    private sealed class PictureStrips(SeasonAnalyzer analyzer, EpisodeFile episode)
+    {
+        private readonly List<(double Start, double End, Task<IReadOnlyList<ulong>> Pictures)> _strips = [];
+
+        /// <summary>
+        /// Gets the pictures of a stretch.
+        /// </summary>
+        /// <param name="start">Where it starts, in seconds.</param>
+        /// <param name="length">The seconds to get.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The hashes; fewer when the video ends before that.</returns>
+        public async Task<IReadOnlyList<ulong>> GetAsync(double start, double length, CancellationToken cancellationToken)
+        {
+            (double Start, double End, Task<IReadOnlyList<ulong>> Pictures) strip;
+            lock (_strips)
+            {
+                strip = _strips.Find(s => s.Start <= start && s.End >= start + length);
+                if (strip.Pictures is null)
+                {
+                    var from = Math.Max(0, start - PicturesAroundSeconds);
+                    var to = Math.Min(Math.Max(episode.DurationSeconds, start + length), start + length + PicturesAroundSeconds);
+                    strip = (from, to, analyzer.InTurnAsync((analyzer._limits.PicturesInLine, analyzer._limits.Pictures), episode, from, to - from, () => analyzer._reader.ReadPicturesAsync(episode.Path, from, to - from, PicturesPerSecond, cancellationToken), cancellationToken));
+                    _strips.Add(strip);
+                }
+            }
+
+            var pictures = await strip.Pictures.ConfigureAwait(false);
+            return pictures
+                .Skip((int)Math.Round((start - strip.Start) * PicturesPerSecond))
+                .Take((int)(length * PicturesPerSecond))
+                .ToList();
+        }
+    }
 }

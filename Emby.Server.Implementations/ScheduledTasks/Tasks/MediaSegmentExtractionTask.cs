@@ -101,56 +101,59 @@ public class MediaSegmentExtractionTask : IScheduledTask
 
         var numberOfVideos = _libraryManager.GetCount(query);
 
-        var startIndex = 0;
         var numComplete = 0d;
         var progressLock = new Lock();
 
-        while (startIndex < numberOfVideos)
+        // A new season starts as soon as another one is done, so the next page is read when it is needed
+        IEnumerable<IGrouping<Guid, BaseItem>> Seasons()
         {
-            query.StartIndex = startIndex;
-
-            var baseItems = _libraryManager.GetItemList(query);
-
-            // Seasons side by side; the episodes of one season in turn, as the first one analyzes all of them
-            var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(_configurationManager.Configuration.IntroDetectionOptions.SeasonsAtOnce, 1, 8), CancellationToken = cancellationToken };
-            await Parallel.ForEachAsync(baseItems.GroupBy(e => e.ParentId), parallel, async (group, token) =>
+            for (var startIndex = 0; startIndex < numberOfVideos; startIndex += pagesize)
             {
-                // The first episode of a season takes as long as the whole season, so progress is counted along the way
-                var numOfGroup = 0;
-                var counted = 0d;
-                void Count(double items)
+                query.StartIndex = startIndex;
+                foreach (var season in _libraryManager.GetItemList(query).GroupBy(e => e.ParentId))
                 {
-                    lock (progressLock)
-                    {
-                        if (items > counted)
-                        {
-                            numComplete += items - counted;
-                            counted = items;
-                            progress.Report(100d * numComplete / numberOfVideos);
-                        }
-                    }
+                    yield return season;
                 }
-
-                var groupSize = group.Count();
-                IntroCreditsSegmentProvider.SeasonProgress.Value = part => Count(part * groupSize);
-
-                foreach (var item in group)
-                {
-                    token.ThrowIfCancellationRequested();
-
-                    // Only local files supported
-                    if (item.IsFileProtocol && File.Exists(item.Path))
-                    {
-                        var libraryOptions = _libraryManager.GetLibraryOptions(item);
-                        await _mediaSegmentManager.RunSegmentPluginProviders(item, libraryOptions, false, token).ConfigureAwait(false);
-                    }
-
-                    Count(++numOfGroup);
-                }
-            }).ConfigureAwait(false);
-
-            startIndex += pagesize;
+            }
         }
+
+        // Seasons side by side; the episodes of one season in turn, as the first one analyzes all of them
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(_configurationManager.Configuration.IntroDetectionOptions.SeasonsAtOnce, 1, 8), CancellationToken = cancellationToken };
+        await Parallel.ForEachAsync(Seasons(), parallel, async (group, token) =>
+        {
+            // The first episode of a season takes as long as the whole season, so progress is counted along the way
+            var numOfGroup = 0;
+            var counted = 0d;
+            void Count(double items)
+            {
+                lock (progressLock)
+                {
+                    if (items > counted)
+                    {
+                        numComplete += items - counted;
+                        counted = items;
+                        progress.Report(100d * numComplete / numberOfVideos);
+                    }
+                }
+            }
+
+            var groupSize = group.Count();
+            IntroCreditsSegmentProvider.SeasonProgress.Value = part => Count(part * groupSize);
+
+            foreach (var item in group)
+            {
+                token.ThrowIfCancellationRequested();
+
+                // Only local files supported
+                if (item.IsFileProtocol && File.Exists(item.Path))
+                {
+                    var libraryOptions = _libraryManager.GetLibraryOptions(item);
+                    await _mediaSegmentManager.RunSegmentPluginProviders(item, libraryOptions, false, token).ConfigureAwait(false);
+                }
+
+                Count(++numOfGroup);
+            }
+        }).ConfigureAwait(false);
 
         progress.Report(100);
     }

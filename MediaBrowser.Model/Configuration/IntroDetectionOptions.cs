@@ -326,12 +326,17 @@ public class IntroDetectionOptions
     public int FilesAtOnce { get; set; } = 1;
 
     /// <summary>
+    /// Gets or sets how many pieces of sound and video are decoded at the same time, by all seasons together; 0 for what the processor and the memory can take.
+    /// </summary>
+    public int DecodersAtOnce { get; set; }
+
+    /// <summary>
     /// Gets or sets how many seasons are analyzed at the same time.
     /// </summary>
     public int SeasonsAtOnce { get; set; } = 2;
 
     /// <summary>
-    /// Gets or sets how many threads ffmpeg uses for each file; 0 lets it choose.
+    /// Gets or sets how many threads ffmpeg uses for each file; 0 shares the processor between the files decoded at the same time.
     /// </summary>
     public int FfmpegThreads { get; set; }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -208,6 +209,72 @@ public class SeasonAnalyzerTests
     }
 
     [Fact]
+    public async Task AnalyzeAsync_PicturesAreReadOnceForAllTheOthers()
+    {
+        var episodes = Season(_ => { });
+        var reader = new FakeReader(episodes);
+
+        await AnalyzeAsync(episodes, reader: reader);
+
+        // The intro and the credits
+        Assert.All(episodes, e => Assert.Equal(2, reader.PictureReads[e.Path]));
+    }
+
+    [Theory]
+    [InlineData(165, true)]
+    [InlineData(190, true)]
+    [InlineData(400, true)]
+    [InlineData(140, false)]
+    public void FindRuns_StretchWithGaps_IsFoundWhereverItIs(int length, bool expected)
+    {
+        var random = new Random(1);
+        uint[] Noise() => Enumerable.Range(0, 3000).Select(_ => (uint)random.NextInt64(1L << 32)).ToArray();
+        for (var start = 1000; start < 1070; start += 7)
+        {
+            var (a, b) = (Noise(), Noise());
+            for (var i = 0; i < length; i++)
+            {
+                // Some of it does not match (speech over the music), but not at the ends
+                b[start + 333 + i] = i > 10 && i < length - 10 && i % 75 < 10 ? ~a[start + i] : a[start + i];
+            }
+
+            var sound = Enumerable.Repeat(true, 3000).ToArray();
+            var runs = SegmentMatcher.FindRuns(new AudioFingerprint(a, sound), new AudioFingerprint(b, sound), 150, 2000);
+
+            Assert.Equal(expected, runs.Any(r => r.Offset == 333 && Math.Abs(r.StartA - start) <= 3 && Math.Abs(r.Length - length) <= 6));
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 1, false)]
+    [InlineData(1, 1, true)]
+    [InlineData(2, 3, true)]
+    public async Task AnalyzeAsync_SeasonsSideBySide_StayWithinTheLimits(int files, int decoders, bool card)
+    {
+        var seasons = Enumerable.Range(0, 4).Select(_ => Season(_ => { }).Take(2).ToList()).ToList();
+        var reader = new CountingReader(seasons.SelectMany(s => s).ToDictionary(e => e.Path + e.Id, e => e));
+        using var limits = new AnalysisLimits(files, decoders, card);
+
+        var found = await Task.WhenAll(seasons.Select(season => Task.Run(() => new SeasonAnalyzer(reader, NullLogger.Instance, limits, new DetectionSettings())
+            .AnalyzeAsync(season.Select(e => new EpisodeFile(e.Id, e.Path + e.Id, Duration)).ToList(), CancellationToken.None))));
+
+        Assert.All(found, f => Assert.Equal(2, f.Count));
+        Assert.InRange(reader.MostReads, 1, files);
+        Assert.InRange(reader.MostDecodes, 1, decoders + (card ? 2 : 0));
+    }
+
+    [Theory]
+    [InlineData(0, 8, 32, 4)]
+    [InlineData(0, 2, 32, 1)]
+    [InlineData(0, 1, 1, 1)]
+    [InlineData(0, 16, 4, 2)]
+    [InlineData(0, 64, 256, 8)]
+    [InlineData(6, 2, 1, 6)]
+    [InlineData(99, 8, 32, 16)]
+    public void DecodersAtOnce_IsWhatTheComputerCanTake(int wanted, int cores, long gigabytes, int expected)
+        => Assert.Equal(expected, FfmpegSampleReader.DecodersAtOnce(wanted, cores, gigabytes << 30));
+
+    [Fact]
     public async Task AnalyzeAsync_OneEpisode_FindsNothing()
     {
         var episodes = Season(_ => { }).Take(1).ToList();
@@ -258,7 +325,7 @@ public class SeasonAnalyzerTests
         Assert.Equal(intro.EndSeconds + 1.5, moved.EndSeconds);
     }
 
-    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DetectedSegment>>> AnalyzeAsync(List<FakeEpisode> episodes, List<string>? trace = null, DetectionSettings? settings = null, Action<double>? progress = null, Func<EpisodeFile, EpisodeFile>? change = null)
+    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DetectedSegment>>> AnalyzeAsync(List<FakeEpisode> episodes, List<string>? trace = null, DetectionSettings? settings = null, Action<double>? progress = null, Func<EpisodeFile, EpisodeFile>? change = null, FakeReader? reader = null)
     {
         void Collect(string line)
         {
@@ -271,8 +338,8 @@ public class SeasonAnalyzerTests
             }
         }
 
-        using var gate = new SemaphoreSlim(2);
-        var analyzer = new SeasonAnalyzer(new FakeReader(episodes), NullLogger.Instance, gate, settings ?? new DetectionSettings(), null, Collect);
+        using var limits = new AnalysisLimits(1, 2, false);
+        var analyzer = new SeasonAnalyzer(reader ?? new FakeReader(episodes), NullLogger.Instance, limits, settings ?? new DetectionSettings(), null, Collect);
         return await analyzer.AnalyzeAsync(
             episodes.Select(e => new EpisodeFile(e.Id, e.Path, Duration)).Select(change ?? (e => e)).ToList(),
             CancellationToken.None,
@@ -332,6 +399,64 @@ public class SeasonAnalyzerTests
         public List<double> Keyframes { get; } = [];
     }
 
+    // Counts how much is done at the same time
+    private sealed class CountingReader(Dictionary<string, FakeEpisode> episodes) : IMediaSampleReader
+    {
+        private readonly Dictionary<string, FakeReader> _readers = episodes.ToDictionary(e => e.Key, e => new FakeReader([e.Value]));
+        private readonly Lock _lock = new();
+        private int _reads;
+        private int _decodes;
+
+        public int MostReads { get; private set; }
+
+        public int MostDecodes { get; private set; }
+
+        public async Task<bool> WarmAsync(string path, double from, double to, CancellationToken cancellationToken)
+        {
+            lock (_lock)
+            {
+                MostReads = Math.Max(MostReads, ++_reads);
+            }
+
+            await Task.Delay(5, cancellationToken);
+            lock (_lock)
+            {
+                _reads--;
+            }
+
+            return true;
+        }
+
+        public Task<short[]> ReadAudioAsync(string path, double startSeconds, double lengthSeconds, int stream, CancellationToken cancellationToken)
+            => CountAsync(() => _readers[path].ReadAudioAsync(episodes[path].Path, startSeconds, lengthSeconds, stream, cancellationToken));
+
+        public Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, int perSecond, CancellationToken cancellationToken)
+            => CountAsync(() => _readers[path].ReadPicturesAsync(episodes[path].Path, startSeconds, lengthSeconds, perSecond, cancellationToken));
+
+        public Task<IReadOnlyList<double>> ReadDarknessAsync(string path, double startSeconds, double lengthSeconds, int threshold, bool exact, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<double>> ReadKeyframesAsync(string path, double startSeconds, double endSeconds, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        private async Task<T> CountAsync<T>(Func<Task<T>> read)
+        {
+            lock (_lock)
+            {
+                MostDecodes = Math.Max(MostDecodes, ++_decodes);
+            }
+
+            await Task.Delay(5);
+            var result = await read();
+            lock (_lock)
+            {
+                _decodes--;
+            }
+
+            return result;
+        }
+    }
+
     private sealed class FakeReader : IMediaSampleReader
     {
         private const double NoteSeconds = 0.25;
@@ -368,13 +493,19 @@ public class SeasonAnalyzerTests
             return Task.FromResult(samples);
         }
 
-        public Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, CancellationToken cancellationToken)
+        public ConcurrentDictionary<string, int> PictureReads { get; } = new();
+
+        public Task<bool> WarmAsync(string path, double from, double to, CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, int perSecond, CancellationToken cancellationToken)
         {
+            PictureReads.AddOrUpdate(path, 1, (_, count) => count + 1);
+
             var episode = _episodes[path];
             var hashes = new List<ulong>();
-            for (var k = 0; k < (int)lengthSeconds; k++)
+            for (var k = 0; k < (int)(lengthSeconds * perSecond); k++)
             {
-                var t = startSeconds + k;
+                var t = startSeconds + ((double)k / perSecond);
                 var region = episode.Pictures.FirstOrDefault(r => t >= r.Start && t < r.End);
                 var seed = region?.Seed ?? (episode.Seed * 100_000);
                 var index = (int)Math.Round(region is null ? t : t - (region.Origin ?? region.Start));

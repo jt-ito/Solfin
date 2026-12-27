@@ -46,6 +46,15 @@ internal static class SegmentMatcher
         var hashesA = a.Hashes;
         var hashesB = b.Hashes;
 
+        // Nearly all offsets have nothing in common, which is seen much faster by looking at many hashes at once. A stretch of
+        // two blocks or more has a whole block in it, with at least this many matches (a quarter of a stretch can be different).
+        // By chance there are one or two.
+        const int Block = 64;
+        const int BlockMatches = 16;
+        var canSkip = minLength >= 2 * Block;
+        var soundA = Array.ConvertAll(a.Valid, v => v ? uint.MaxValue : 0);
+        var soundB = Array.ConvertAll(b.Valid, v => v ? uint.MaxValue : 0);
+
         for (var offset = -maxOffset; offset <= maxOffset; offset++)
         {
             // Position i of a is compared with position i + offset of b
@@ -54,6 +63,25 @@ internal static class SegmentMatcher
             if (to - from < minLength)
             {
                 continue;
+            }
+
+            if (canSkip)
+            {
+                var any = false;
+                for (var i = from; i + Block <= to && !any; i += Block)
+                {
+                    any = CountMatches(
+                        hashesA.AsSpan(i, Block),
+                        hashesB.AsSpan(i + offset, Block),
+                        soundA.AsSpan(i, Block),
+                        soundB.AsSpan(i + offset, Block),
+                        (uint)maxBits) >= BlockMatches;
+                }
+
+                if (!any)
+                {
+                    continue;
+                }
             }
 
             var start = -1;
@@ -165,22 +193,36 @@ internal static class SegmentMatcher
     /// <summary>
     /// Finds the longest stretch in which two series of pictures look alike, one after the other.
     /// </summary>
-    /// <param name="a">The pictures of the first episode, one a second.</param>
+    /// <param name="a">The pictures of the first episode.</param>
     /// <param name="b">The pictures of the second episode, lined up with the first.</param>
+    /// <param name="perSecond">How many pictures there are for every second; one of them that looks alike is enough.</param>
     /// <returns>The first second and the length in seconds; null when no pictures look alike.</returns>
-    public static (int Start, int Length)? FindLongestSameScene(IReadOnlyList<ulong> a, IReadOnlyList<ulong> b)
+    public static (int Start, int Length)? FindLongestSameScene(IReadOnlyList<ulong> a, IReadOnlyList<ulong> b, int perSecond = 1)
     {
         ArgumentNullException.ThrowIfNull(a);
         ArgumentNullException.ThrowIfNull(b);
+
+        bool LooksAlike(int second)
+        {
+            for (var i = second * perSecond; i < (second + 1) * perSecond; i++)
+            {
+                if (BitOperations.PopCount(a[i] ^ b[i]) <= MaxVideoBitDifference)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         (int Start, int Length)? best = null;
         var start = -1;
         var last = -1;
         var misses = 0;
-        var count = Math.Min(a.Count, b.Count);
+        var count = Math.Min(a.Count, b.Count) / perSecond;
         for (var i = 0; i <= count; i++)
         {
-            if (i < count && BitOperations.PopCount(a[i] ^ b[i]) <= MaxVideoBitDifference)
+            if (i < count && LooksAlike(i))
             {
                 if (start < 0)
                 {
@@ -211,6 +253,25 @@ internal static class SegmentMatcher
         }
 
         return best;
+    }
+
+    // How many hashes, that have sound, differ in no more bits than allowed
+    private static int CountMatches(ReadOnlySpan<uint> a, ReadOnlySpan<uint> b, ReadOnlySpan<uint> soundA, ReadOnlySpan<uint> soundB, uint maxBits)
+    {
+        var count = Vector<uint>.Zero;
+        for (var i = 0; i < a.Length; i += Vector<uint>.Count)
+        {
+            // Counts the bits of every hash, in pairs, fours, eights and then together
+            var x = new Vector<uint>(a[i..]) ^ new Vector<uint>(b[i..]);
+            x -= (x >> 1) & new Vector<uint>(0x55555555);
+            x = (x & new Vector<uint>(0x33333333)) + ((x >> 2) & new Vector<uint>(0x33333333));
+            x = (x + (x >> 4)) & new Vector<uint>(0x0F0F0F0F);
+            x += x >> 8;
+            x = (x + (x >> 16)) & new Vector<uint>(0x3F);
+            count -= Vector.LessThanOrEqual(x, new Vector<uint>(maxBits)) & new Vector<uint>(soundA[i..]) & new Vector<uint>(soundB[i..]);
+        }
+
+        return (int)Vector.Sum(count);
     }
 
     // Moves the ends of a run in until 7 of the 10 hashes next to each end match

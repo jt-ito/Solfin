@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -21,6 +22,9 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
     private const int PictureWidth = 9;
     private const int PictureHeight = 8;
 
+    // More of one file than this share of the memory is not read ahead
+    private const int MemoryShare = 16;
+
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IntroDetectionOptions _options;
     private readonly ILogger _logger;
@@ -36,6 +40,75 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
         _mediaEncoder = mediaEncoder;
         _options = options;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Whether the graphics card decodes the pictures.
+    /// </summary>
+    /// <param name="options">The options.</param>
+    /// <param name="mediaEncoder">The media encoder.</param>
+    /// <returns>Whether it does.</returns>
+    public static bool UsesCard(IntroDetectionOptions options, IMediaEncoder mediaEncoder)
+        => options.HardwareDecoding && mediaEncoder.SupportsHwaccel("cuda");
+
+    /// <summary>
+    /// How much is decoded at the same time.
+    /// </summary>
+    /// <param name="options">The options.</param>
+    /// <returns>What they say, or else what this computer can take: two threads and two gigabytes for each.</returns>
+    public static int DecodersAtOnce(IntroDetectionOptions options)
+        => DecodersAtOnce(options.DecodersAtOnce, Environment.ProcessorCount, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+
+    /// <summary>
+    /// How much is decoded at the same time.
+    /// </summary>
+    /// <param name="wanted">What the options say; 0 for automatic.</param>
+    /// <param name="cores">How many threads the processor has.</param>
+    /// <param name="memory">How much memory there is, in bytes.</param>
+    /// <returns>The number, from 1 to 16.</returns>
+    internal static int DecodersAtOnce(int wanted, int cores, long memory)
+        => wanted > 0 ? Math.Min(wanted, 16) : (int)Math.Clamp(Math.Min(cores / 2, memory >> 31), 1, 8);
+
+    /// <inheritdoc />
+    public async Task<bool> WarmAsync(string path, double from, double to, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using (file.ConfigureAwait(false))
+            {
+                // Not every minute takes as many bytes, so a little more on both sides
+                const double Margin = 0.02;
+                var position = (long)(file.Length * Math.Max(0, from - Margin));
+                var left = (long)(file.Length * Math.Min(1, to + Margin)) - position;
+                if (left > GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / MemoryShare)
+                {
+                    return false;
+                }
+
+                file.Position = position;
+                var buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+                try
+                {
+                    int read;
+                    while (left > 0 && (read = await file.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                    {
+                        left -= read;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ffmpeg says what is wrong with it
+            return false;
+        }
     }
 
     /// <inheritdoc />
@@ -55,19 +128,34 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ulong>> ReadPicturesAsync(string path, double startSeconds, double lengthSeconds, int perSecond, CancellationToken cancellationToken)
     {
-        var bytes = await RunAsync(
+        const string Shrink = "scale=9:8:flags=area,format=gray";
+        const int FrameSize = PictureWidth * PictureHeight;
+        Task<byte[]> Read(string[] decoding, string shrink) => RunAsync(
             path,
             startSeconds,
             lengthSeconds,
-            Decoding(),
-            ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", FormattableString.Invariant($"fps=1,scale={PictureWidth}:{PictureHeight}:flags=area,format=gray"), "-f", "rawvideo"],
-            cancellationToken).ConfigureAwait(false);
+            decoding,
+            ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", FormattableString.Invariant($"fps={perSecond},{shrink}"), "-f", "rawvideo"],
+            cancellationToken);
 
-        var frameSize = PictureWidth * PictureHeight;
-        var hashes = new List<ulong>(bytes.Length / frameSize);
-        for (var offset = 0; offset + frameSize <= bytes.Length; offset += frameSize)
+        // Half of the pictures of most videos are not needed to decode the others; without them it takes about half the time
+        string[] fewer = ["-skip_frame", "noref"];
+
+        // Shrinking on the card as well is what makes it fast: the large pictures never leave it
+        var bytes = UsesCard(_options, _mediaEncoder)
+            ? await Read([.. fewer, "-hwaccel", "cuda", "-hwaccel_output_format", "cuda"], "scale_cuda=72:64:format=yuv420p,hwdownload,format=yuv420p," + Shrink).ConfigureAwait(false)
+            : [];
+
+        // Not every card can decode every video
+        if (bytes.Length < lengthSeconds * perSecond * FrameSize / 2)
+        {
+            bytes = await Read(fewer, Shrink).ConfigureAwait(false);
+        }
+
+        var hashes = new List<ulong>(bytes.Length / FrameSize);
+        for (var offset = 0; offset + FrameSize <= bytes.Length; offset += FrameSize)
         {
             ulong hash = 0;
             var bit = 0;
@@ -155,7 +243,9 @@ internal sealed class FfmpegSampleReader : IMediaSampleReader
 
     private Task<byte[]> RunAsync(string path, double startSeconds, double lengthSeconds, string[] inputArguments, string[] outputArguments, CancellationToken cancellationToken)
     {
-        string[] threads = _options.FfmpegThreads > 0 ? ["-threads", _options.FfmpegThreads.ToString(CultureInfo.InvariantCulture)] : [];
+        // Left to itself every ffmpeg takes the whole processor
+        var share = (int)Math.Ceiling((double)Environment.ProcessorCount / DecodersAtOnce(_options));
+        string[] threads = ["-threads", (_options.FfmpegThreads > 0 ? _options.FfmpegThreads : share).ToString(CultureInfo.InvariantCulture)];
         return RunAsync(
             _mediaEncoder.EncoderPath,
             [
