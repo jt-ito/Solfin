@@ -603,6 +603,7 @@ namespace Emby.Server.Implementations
 
             // TODO: Refactor to eliminate the circular dependency here so that Lazy<T> isn't required
             serviceCollection.AddTransient(provider => new Lazy<ILiveTvManager>(provider.GetRequiredService<ILiveTvManager>));
+            serviceCollection.AddTransient(provider => new Lazy<IMediaSegmentManager>(provider.GetRequiredService<IMediaSegmentManager>));
             serviceCollection.AddSingleton<IDtoService, DtoService>();
 
             serviceCollection.AddSingleton<ISessionManager, SessionManager>();

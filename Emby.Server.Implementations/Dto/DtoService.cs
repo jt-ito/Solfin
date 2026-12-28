@@ -19,6 +19,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Trickplay;
@@ -126,6 +127,7 @@ namespace Emby.Server.Implementations.Dto
 
         private readonly ITrickplayManager _trickplayManager;
         private readonly IChapterManager _chapterManager;
+        private readonly Lazy<IMediaSegmentManager> _segmentManagerFactory;
 
         public DtoService(
             ILogger<DtoService> logger,
@@ -138,7 +140,8 @@ namespace Emby.Server.Implementations.Dto
             IMediaSourceManager mediaSourceManager,
             Lazy<ILiveTvManager> livetvManagerFactory,
             ITrickplayManager trickplayManager,
-            IChapterManager chapterManager)
+            IChapterManager chapterManager,
+            Lazy<IMediaSegmentManager> segmentManagerFactory)
         {
             _logger = logger;
             _libraryManager = libraryManager;
@@ -151,6 +154,7 @@ namespace Emby.Server.Implementations.Dto
             _livetvManagerFactory = livetvManagerFactory;
             _trickplayManager = trickplayManager;
             _chapterManager = chapterManager;
+            _segmentManagerFactory = segmentManagerFactory;
         }
 
         private ILiveTvManager LivetvManager => _livetvManagerFactory.Value;
@@ -1098,6 +1102,23 @@ namespace Emby.Server.Implementations.Dto
             return tags;
         }
 
+        // A video without chapters shows its intro and credits as chapters, without saving any
+        private List<ChapterInfo> GetChapters(BaseItem item)
+        {
+            var chapters = _chapterManager.GetChapters(item.Id).ToList();
+            if (chapters.Count > 0 || item is not Video || item.RunTimeTicks is not > 0)
+            {
+                return chapters;
+            }
+
+            var segments = _segmentManagerFactory.Value
+                .GetSegmentsAsync(item, null, _libraryManager.GetLibraryOptions(item))
+                .GetAwaiter()
+                .GetResult();
+
+            return SegmentChapters.From(segments, item.RunTimeTicks.Value);
+        }
+
         /// <summary>
         /// Sets simple property values on a DTOBaseItem.
         /// </summary>
@@ -1464,7 +1485,7 @@ namespace Emby.Server.Implementations.Dto
 
             if (options.ContainsField(ItemFields.Chapters))
             {
-                dto.Chapters = _chapterManager.GetChapters(item.Id).ToList();
+                dto.Chapters = GetChapters(item);
             }
 
             if (options.ContainsField(ItemFields.MediaStreams))
