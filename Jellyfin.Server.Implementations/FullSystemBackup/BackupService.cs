@@ -195,6 +195,14 @@ public class BackupService : IBackupService
                             throw new InvalidOperationException("Cannot restore backup that has no History data.");
                     }
 
+                    // A restore from the command line runs before the migrations, so a new install has no tables yet
+                    // The history of a new install is not empty, so look for the ones that make tables.
+                    var applied = await dbContext.Database.GetAppliedMigrationsAsync().ConfigureAwait(false);
+                    if (!applied.Intersect(dbContext.Database.GetMigrations()).Any())
+                    {
+                        await dbContext.Database.MigrateAsync().ConfigureAwait(false);
+                    }
+
                     var historyRepository = dbContext.GetService<IHistoryRepository>();
                     await historyRepository.CreateIfNotExistsAsync().ConfigureAwait(false);
 

@@ -20,6 +20,8 @@ namespace Jellyfin.Server.Implementations.Tests.Library;
 
 public class SegmentOptionsTests
 {
+    private const long Second = TimeSpan.TicksPerSecond;
+
     [Fact]
     public void SavedSettingsFromBefore_UseTheGraphicsCard()
     {
@@ -32,8 +34,6 @@ public class SegmentOptionsTests
         Assert.True(options.UseGraphicsCard);
         Assert.Equal(3, options.SeasonsAtOnce);
     }
-
-    private const long Second = TimeSpan.TicksPerSecond;
 
     [Fact]
     public void DetectionSettings_NormalOptions_AreTheDefault()

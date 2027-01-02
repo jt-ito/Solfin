@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
@@ -214,7 +214,7 @@ public class SeerrController : BaseJellyfinApiController
     /// <param name="cancellationToken">The request was cancelled.</param>
     /// <response code="200">The item details.</response>
     /// <response code="400">Invalid mediaType or tmdbId.</response>
-    /// <returns>The item details.</returns>
+    /// <returns>A <see cref="SeerrDetailsDto"/>.</returns>
     [HttpGet("Details")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

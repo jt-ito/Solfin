@@ -153,15 +153,15 @@ public sealed class DriveSpeedHost : BackgroundService
     {
         var mounts = DriveInfo.GetDrives().Select(d => d.RootDirectory.FullName).OrderByDescending(m => m.Length).ToArray();
         var drives = _libraryManager.GetItemList(new InternalItemsQuery
-            {
-                MediaTypes = [MediaType.Video],
-                SourceTypes = [SourceType.Library],
-                IsVirtualItem = false,
-                IsFolder = false,
-                Recursive = true,
-                OrderBy = [(ItemSortBy.Random, SortOrder.Ascending)],
-                Limit = 200
-            })
+        {
+            MediaTypes = [MediaType.Video],
+            SourceTypes = [SourceType.Library],
+            IsVirtualItem = false,
+            IsFolder = false,
+            Recursive = true,
+            OrderBy = [(ItemSortBy.Random, SortOrder.Ascending)],
+            Limit = 200
+        })
             .Where(i => i.IsFileProtocol)
             .Select(i => new FileInfo(i.Path))
             .Where(f => f.Exists && f.Length > PartSize * 4L)

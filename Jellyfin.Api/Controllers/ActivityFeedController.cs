@@ -137,6 +137,9 @@ public class ActivityFeedController : BaseJellyfinApiController
             DtoOptions = new DtoOptions(false)
         });
 
+        // What is in someone's private libraries is never shown to the others, even while they have them open.
+        var privateIds = user.Id.Equals(viewer.Id) ? [] : PrivateLibraryAccess.GetPrivateLibraryIds(user);
+
         foreach (var item in items)
         {
             var episode = item as Episode;
@@ -145,6 +148,7 @@ public class ActivityFeedController : BaseJellyfinApiController
             // What the viewer may not see, or has hidden, stays out.
             if (playedAt is null
                 || !item.IsVisible(viewer)
+                || (privateIds.Length > 0 && item.GetAncestorIds().Any(privateIds.Contains))
                 || hidden.Contains(item.Id)
                 || (episode is not null && (hidden.Contains(episode.SeriesId) || hidden.Contains(episode.SeasonId))))
             {

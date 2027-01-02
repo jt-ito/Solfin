@@ -490,6 +490,8 @@ public class SeasonAnalyzerTests
             _episodes = episodes.ToDictionary(e => e.Path);
         }
 
+        public ConcurrentDictionary<string, int> PictureReads { get; } = new();
+
         public Task<short[]> ReadAudioAsync(string path, double startSeconds, double lengthSeconds, int stream, CancellationToken cancellationToken)
         {
             var episode = _episodes[path];
@@ -514,8 +516,6 @@ public class SeasonAnalyzerTests
 
             return Task.FromResult(samples);
         }
-
-        public ConcurrentDictionary<string, int> PictureReads { get; } = new();
 
         public Task<bool> WarmAsync(string path, double from, double to, CancellationToken cancellationToken) => Task.FromResult(true);
 

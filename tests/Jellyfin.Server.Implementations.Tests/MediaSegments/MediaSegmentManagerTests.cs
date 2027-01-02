@@ -25,7 +25,7 @@ public class MediaSegmentManagerTests
     public async Task GetSegmentsAsync_ShowsUninstalledProviders_HidesSwitchedOff()
     {
         using var connection = new SqliteConnection("Data Source=:memory:");
-        connection.Open();
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
         var options = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(connection).Options;
         JellyfinDbContext Context() => new(
             options,
@@ -36,12 +36,12 @@ public class MediaSegmentManagerTests
         var item = new Movie { Id = Guid.NewGuid() };
         using (var db = Context())
         {
-            db.Database.EnsureCreated();
+            await db.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
             Add(db, item.Id, "Intro Skipper", MediaSegmentType.Intro, 10);
             Add(db, item.Id, SegmentDetectionInfo.ProviderName, MediaSegmentType.Intro, 12);
             Add(db, item.Id, SegmentDetectionInfo.ProviderName, MediaSegmentType.Outro, 90);
             Add(db, item.Id, "Switched off", MediaSegmentType.Recap, 0);
-            db.SaveChanges();
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
         var factory = new Mock<IDbContextFactory<JellyfinDbContext>>();

@@ -45,7 +45,7 @@ public class AutoConfigurationController : BaseJellyfinApiController
     /// Gets what was found out about the machine, and the settings that differ from the best ones for it.
     /// </summary>
     /// <response code="200">The machine and the recommendations.</response>
-    /// <returns>The machine and the recommendations.</returns>
+    /// <returns>An <see cref="AutoConfigurationDto"/>.</returns>
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<AutoConfigurationDto> Get()
@@ -82,7 +82,7 @@ public class AutoConfigurationController : BaseJellyfinApiController
     /// Gets how much this machine does at the same time when that is left to the server, so that a page can warn about more.
     /// </summary>
     /// <response code="200">The numbers and what they are based on.</response>
-    /// <returns>The numbers and what they are based on.</returns>
+    /// <returns>A <see cref="MachineLimitsDto"/>.</returns>
     [HttpGet("Limits")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<MachineLimitsDto> GetLimits()

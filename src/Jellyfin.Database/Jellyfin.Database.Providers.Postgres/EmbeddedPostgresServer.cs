@@ -155,6 +155,8 @@ public sealed class EmbeddedPostgresServer
         }
     }
 
+    // The connection is only disposed on the path that does not return it.
+#pragma warning disable IDISP011 // Don't return disposed instance
     private NpgsqlConnection OpenAdminConnection()
     {
         // The server can still be starting up when pg_ctl returns on a slow disk, so retry for a moment.
@@ -174,6 +176,7 @@ public sealed class EmbeddedPostgresServer
             }
         }
     }
+#pragma warning restore IDISP011
 
     private void Execute(string sql)
     {

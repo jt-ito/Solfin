@@ -32,6 +32,7 @@ public sealed class PostgresDatabaseProvider : IJellyfinDatabaseProvider
           AND pg_relation_size(c.oid) > 4 * c.reltuples * (28 + COALESCE(
               (SELECT SUM(s.avg_width * (1 - s.null_frac)) FROM pg_stats s WHERE s.schemaname = n.nspname AND s.tablename = c.relname), 0))
         """;
+
     private readonly IApplicationPaths _applicationPaths;
     private readonly ILogger<PostgresDatabaseProvider> _logger;
     private PostgresSettings? _settings;

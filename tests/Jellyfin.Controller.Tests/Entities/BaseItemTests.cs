@@ -759,6 +759,16 @@ public class BaseItemTests
         Assert.Equal([primary.Id, alt1.Id, alt2.Id], ids);
     }
 
+    [Theory]
+    [InlineData("...")]
+    [InlineData(". .")]
+    public void GetItemByNameFolderName_NothingLeftOfTheName_IsNotTheParentFolder(string name)
+    {
+        SetupPassThroughFileSystem();
+
+        Assert.NotEmpty(BaseItem.GetItemByNameFolderName(name));
+    }
+
     private sealed class FailingEnumerationFolder(bool failAfterFirstChild, bool accessDenied) : Folder
     {
         public bool EnumerationAttempted { get; private set; }
@@ -778,15 +788,5 @@ public class BaseItemTests
 
             throw new IOException("Simulated directory read failure");
         }
-    }
-
-    [Theory]
-    [InlineData("...")]
-    [InlineData(". .")]
-    public void GetItemByNameFolderName_NothingLeftOfTheName_IsNotTheParentFolder(string name)
-    {
-        SetupPassThroughFileSystem();
-
-        Assert.NotEmpty(BaseItem.GetItemByNameFolderName(name));
     }
 }

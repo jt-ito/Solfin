@@ -66,6 +66,8 @@ public sealed class NewVideosHost : BackgroundService
         _logger = logger;
     }
 
+    private bool WantsSegments => _configurationManager.Configuration.IntroDetectionOptions.AnalyzeWhenAdded;
+
     /// <summary>
     /// Gets or sets how long nothing has to be added before it starts, so that a season is done as a whole and the details of the videos are read.
     /// </summary>
@@ -121,8 +123,6 @@ public sealed class NewVideosHost : BackgroundService
             Interlocked.Exchange(ref _lastAdded, Environment.TickCount64);
         }
     }
-
-    private bool WantsSegments => _configurationManager.Configuration.IntroDetectionOptions.AnalyzeWhenAdded;
 
     private bool WantsTrickplay(BaseItem item)
         => _libraryManager.GetLibraryOptions(item) is { EnableTrickplayImageExtraction: true, ExtractTrickplayImagesWhenAdded: true };

@@ -254,7 +254,7 @@ public sealed class IntroCreditsSegmentProvider : IMediaSegmentProvider, ISegmen
     /// <param name="old">The folder in the cache.</param>
     /// <param name="folder">The folder to use.</param>
     /// <param name="logger">The logger.</param>
-    /// <returns>The folder to use.</returns>
+    /// <returns>The new folder, or the old one when it could not be moved.</returns>
     internal static string MoveOutOfCache(string old, string folder, ILogger logger)
     {
         try

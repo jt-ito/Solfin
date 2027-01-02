@@ -27,6 +27,10 @@ namespace Emby.Server.Implementations.SyncPlay
     /// </remarks>
     public class Group : IGroupStateContext
     {
+        private const int MaxPinFailures = 5;
+
+        private static readonly TimeSpan _pinLockout = TimeSpan.FromMinutes(5);
+
         /// <summary>
         /// The default value of <see cref="GroupWaitTimeout"/>, in milliseconds.
         /// </summary>
@@ -67,18 +71,6 @@ namespace Emby.Server.Implementations.SyncPlay
         /// </summary>
         private readonly Dictionary<string, SessionInfo> _participantSessions = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// The internal group state.
-        /// </summary>
-        private IGroupState _state;
-
-        /// <summary>
-        /// The PIN required to join when <see cref="IsPrivate"/> is true.
-        /// </summary>
-        private const int MaxPinFailures = 5;
-
-        private static readonly TimeSpan _pinLockout = TimeSpan.FromMinutes(5);
-
         // Who already gave the right PIN: a device that lost its connection gets back in without typing it again.
         private readonly HashSet<Guid> _admitted = new HashSet<Guid>();
 
@@ -90,6 +82,11 @@ namespace Emby.Server.Implementations.SyncPlay
         private static readonly TimeSpan _reactionCooldown = TimeSpan.FromSeconds(1);
 
         private readonly Dictionary<Guid, DateTime> _lastReaction = new Dictionary<Guid, DateTime>();
+
+        /// <summary>
+        /// The internal group state.
+        /// </summary>
+        private IGroupState _state;
 
         private string _pin;
 

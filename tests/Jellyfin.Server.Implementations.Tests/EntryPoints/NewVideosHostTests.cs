@@ -42,10 +42,10 @@ public class NewVideosHostTests
         var images = new Mock<ITrickplayManager>();
 
         using var host = new NewVideosHost(library.Object, config.Object, detection.Object, images.Object, Mock.Of<ITaskManager>(), NullLogger<NewVideosHost>.Instance) { Quiet = TimeSpan.FromMilliseconds(40) };
-        await host.StartAsync(CancellationToken.None);
+        await host.StartAsync(TestContext.Current.CancellationToken);
         library.Raise(l => l.ItemAdded += null, library.Object, new ItemChangeEventArgs { Item = added });
-        await Task.Delay(1000);
-        await host.StopAsync(CancellationToken.None);
+        await Task.Delay(1000, TestContext.Current.CancellationToken);
+        await host.StopAsync(TestContext.Current.CancellationToken);
 
         detection.Verify(d => d.RunSegmentPluginProviders(It.IsAny<BaseItem>(), It.IsAny<LibraryOptions>(), false, It.IsAny<CancellationToken>()), Times.Exactly(segments ? 2 : 0));
         images.Verify(i => i.RefreshTrickplayDataAsync(added, false, It.IsAny<LibraryOptions>(), It.IsAny<CancellationToken>()), Times.Exactly(trickplay ? 1 : 0));
