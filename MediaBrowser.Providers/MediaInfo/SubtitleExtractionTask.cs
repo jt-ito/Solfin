@@ -93,18 +93,17 @@ public class SubtitleExtractionTask : IScheduledTask
             IsVirtualItem = false,
             IsFolder = false,
             Recursive = true,
-            IncludeOwnedItems = true,
-            Limit = QueryPageLimit
+            IncludeOwnedItems = true
         };
 
-        var numberOfVideos = _libraryManager.GetCount(query);
-
-        var startIndex = 0;
+        // The IDs are read once. Skipping to each page instead sorts the whole library again for every page.
+        var ids = _libraryManager.GetItemIds(query);
+        var numberOfVideos = ids.Count;
         var numComplete = 0;
 
-        while (startIndex < numberOfVideos)
+        foreach (var page in ids.Chunk(QueryPageLimit))
         {
-            query.StartIndex = startIndex;
+            query.ItemIds = page;
             var videos = _libraryManager.GetItemList(query).OfType<Video>();
 
             foreach (var video in videos)
@@ -127,8 +126,6 @@ public class SubtitleExtractionTask : IScheduledTask
                 numComplete++;
                 progress.Report(100d * numComplete / numberOfVideos);
             }
-
-            startIndex += QueryPageLimit;
         }
 
         progress.Report(100);

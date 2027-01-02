@@ -18,6 +18,11 @@ public class BackupOptionsDto
     public bool Trickplay { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the archive contains the Intro Skipper media segment data.
+    /// </summary>
+    public bool IntroSkipper { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the archive contains the Subtitle contents.
     /// </summary>
     public bool Subtitles { get; set; }

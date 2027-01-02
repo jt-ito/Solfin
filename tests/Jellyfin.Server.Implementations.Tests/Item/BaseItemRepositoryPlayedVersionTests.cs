@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Emby.Server.Implementations.Data;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Item;
@@ -93,6 +94,22 @@ public sealed class BaseItemRepositoryPlayedVersionTests : SqliteDbTestFixture
         // Nothing is left to watch, so the series is not half finished.
         Assert.DoesNotContain(_seriesPlayedAcrossVersions, resumable);
         Assert.Contains(_partiallyPlayedSeries, resumable);
+    }
+
+    [Fact]
+    public void IsResumable_ForVideoOnly_ReturnsTheVideosInProgress()
+    {
+        var id = Guid.NewGuid();
+        using (var context = CreateDbContext())
+        {
+            context.BaseItems.Add(new BaseItemEntity { Id = id, Type = MovieType, Name = "I", SortName = "I", MediaType = "Video", PresentationUniqueKey = id.ToString("N") });
+            context.UserData.Add(new UserData { ItemId = id, UserId = _user.Id, CustomDataKey = id.ToString("N"), PlaybackPositionTicks = 1, Item = null!, User = null! });
+            context.SaveChanges();
+        }
+
+        var resumable = _repository.GetItemIdsList(new InternalItemsQuery(_user) { IsResumable = true, MediaTypes = [MediaType.Video] });
+
+        Assert.Equal([id], resumable);
     }
 
     private HashSet<Guid> Ids(BaseItemKind kind, bool isPlayed)

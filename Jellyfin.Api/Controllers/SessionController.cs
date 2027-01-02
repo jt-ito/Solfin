@@ -8,6 +8,7 @@ using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
@@ -27,18 +28,22 @@ public class SessionController : BaseJellyfinApiController
 {
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
+    private readonly IServerConfigurationManager _serverConfigurationManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SessionController"/> class.
     /// </summary>
     /// <param name="sessionManager">Instance of <see cref="ISessionManager"/> interface.</param>
     /// <param name="userManager">Instance of <see cref="IUserManager"/> interface.</param>
+    /// <param name="serverConfigurationManager">Instance of <see cref="IServerConfigurationManager"/> interface.</param>
     public SessionController(
         ISessionManager sessionManager,
-        IUserManager userManager)
+        IUserManager userManager,
+        IServerConfigurationManager serverConfigurationManager)
     {
         _sessionManager = sessionManager;
         _userManager = userManager;
+        _serverConfigurationManager = serverConfigurationManager;
     }
 
     /// <summary>
@@ -292,6 +297,121 @@ public class SessionController : BaseJellyfinApiController
             command,
             CancellationToken.None)
             .ConfigureAwait(false);
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Kicks an inactive session out of playback and records a resume prompt for the client.
+    /// </summary>
+    /// <param name="sessionId">The target session id.</param>
+    /// <param name="kickInfo">The kick duration metadata.</param>
+    /// <response code="204">Kick sent.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Sessions/{sessionId}/KickInactive")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<ActionResult> KickInactiveSession(
+        [FromRoute, Required] string sessionId,
+        [FromBody, Required] InactiveKickInfo kickInfo)
+    {
+        var controllingSessionId = await RequestHelpers.GetSessionId(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        MediaBrowser.Controller.Session.SessionInfo? targetSession = null;
+        foreach (var s in _sessionManager.Sessions)
+        {
+            if (string.Equals(s.Id, sessionId, StringComparison.OrdinalIgnoreCase))
+            {
+                targetSession = s;
+                break;
+            }
+        }
+
+        var recorded = new InactiveKickInfo
+        {
+            DurationText = string.IsNullOrWhiteSpace(kickInfo.DurationText) ? "a while" : kickInfo.DurationText,
+            ItemId = kickInfo.ItemId ?? targetSession?.NowPlayingItem?.Id,
+            PositionTicks = kickInfo.PositionTicks ?? targetSession?.PlayState?.PositionTicks
+        };
+
+        _sessionManager.RecordInactiveKick(sessionId, recorded);
+
+        await _sessionManager.SendMessageCommand(
+            controllingSessionId,
+            sessionId,
+            new MessageCommand
+            {
+                Header = "__SOLFIN_INACTIVE_KICK__",
+                Text = recorded.DurationText
+            },
+            CancellationToken.None).ConfigureAwait(false);
+
+        await _sessionManager.SendPlaystateCommand(
+            controllingSessionId,
+            sessionId,
+            new PlaystateRequest
+            {
+                Command = PlaystateCommand.Stop,
+                ControllingUserId = User.GetUserId().ToString("N", System.Globalization.CultureInfo.InvariantCulture)
+            },
+            CancellationToken.None).ConfigureAwait(false);
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Consumes any pending inactive kick prompt for the caller's current session.
+    /// </summary>
+    /// <response code="200">Pending kick prompt returned.</response>
+    /// <response code="204">No pending kick prompt.</response>
+    /// <returns>The pending <see cref="InactiveKickInfo"/> or <see cref="NoContentResult"/>.</returns>
+    [HttpGet("Sessions/PendingKick")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<ActionResult<InactiveKickInfo>> GetPendingInactiveKick()
+    {
+        var session = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        var pending = _sessionManager.ConsumePendingInactiveKick(session.Id, session.UserId, session.DeviceId);
+        if (pending is null)
+        {
+            return NoContent();
+        }
+
+        return Ok(pending);
+    }
+
+    /// <summary>
+    /// Gets the inactive kick settings.
+    /// </summary>
+    /// <response code="200">Settings returned.</response>
+    /// <returns>The <see cref="InactiveKickSettings"/>.</returns>
+    [HttpGet("Sessions/InactiveKickSettings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<InactiveKickSettings> GetInactiveKickSettings()
+    {
+        return Ok(new InactiveKickSettings
+        {
+            Enabled = _serverConfigurationManager.Configuration.AutoKickInactiveEnabled,
+            ThresholdMinutes = Math.Max(0, _serverConfigurationManager.Configuration.AutoKickInactiveMinutes)
+        });
+    }
+
+    /// <summary>
+    /// Updates the inactive kick settings.
+    /// </summary>
+    /// <param name="settings">The updated settings.</param>
+    /// <response code="204">Settings updated.</response>
+    /// <returns>A <see cref="NoContentResult"/>.</returns>
+    [HttpPost("Sessions/InactiveKickSettings")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateInactiveKickSettings([FromBody, Required] InactiveKickSettings settings)
+    {
+        _serverConfigurationManager.Configuration.AutoKickInactiveEnabled = settings.Enabled;
+        _serverConfigurationManager.Configuration.AutoKickInactiveMinutes = Math.Clamp(settings.ThresholdMinutes, 0, 1440);
+        _serverConfigurationManager.SaveConfiguration();
+        _sessionManager.RefreshInactiveCheckTimer();
 
         return NoContent();
     }

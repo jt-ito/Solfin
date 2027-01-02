@@ -92,18 +92,17 @@ public class TrickplayImagesTask : IScheduledTask
             IsVirtualItem = false,
             IsFolder = false,
             Recursive = true,
-            IncludeOwnedItems = true,
-            Limit = QueryPageLimit
+            IncludeOwnedItems = true
         };
 
-        var numberOfVideos = _libraryManager.GetCount(query);
-
-        var startIndex = 0;
+        // The IDs are read once. Skipping to each page instead sorts the whole library again for every page.
+        var ids = _libraryManager.GetItemIds(query);
+        var numberOfVideos = ids.Count;
         var numComplete = 0;
 
-        while (startIndex < numberOfVideos)
+        foreach (var page in ids.Chunk(QueryPageLimit))
         {
-            query.StartIndex = startIndex;
+            query.ItemIds = page;
             var videos = _libraryManager.GetItemList(query).OfType<Video>();
 
             var parallel = new ParallelOptions { MaxDegreeOfParallelism = _trickplayManager.Concurrency, CancellationToken = cancellationToken };
@@ -121,8 +120,6 @@ public class TrickplayImagesTask : IScheduledTask
 
                 progress.Report(100d * Interlocked.Increment(ref numComplete) / numberOfVideos);
             }).ConfigureAwait(false);
-
-            startIndex += QueryPageLimit;
         }
 
         progress.Report(100);

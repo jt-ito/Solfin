@@ -10,6 +10,8 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ServerGarbageCollection>false</ServerGarbageCollection>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <ApplicationIcon>Jellyfin.Server.ico</ApplicationIcon>
@@ -17,6 +19,11 @@
 
   <ItemGroup>
     <Compile Include="..\SharedVersion.cs" />
+  </ItemGroup>
+
+  <!-- The garbage collector packs the memory it holds more tightly, which lowers the peak under load. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" Trim="false" />
   </ItemGroup>
 
   <ItemGroup>

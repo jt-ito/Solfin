@@ -5,4 +5,8 @@ tests
 fuzz
 CONTRIBUTORS.md
 README.md
-deployment
+deployment/*
+!deployment/toridame
+deployment/toridame/*
+!deployment/toridame/postgres.sh
+!deployment/toridame/docker-entrypoint.sh

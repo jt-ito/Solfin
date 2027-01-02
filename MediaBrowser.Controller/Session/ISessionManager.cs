@@ -137,6 +137,27 @@ namespace MediaBrowser.Controller.Session
         Task SendMessageCommand(string controllingSessionId, string sessionId, MessageCommand command, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Records a pending inactive kick for a session so the client can display the resume prompt even if a native player hid the WebSocket message.
+        /// </summary>
+        /// <param name="sessionId">The target session identifier.</param>
+        /// <param name="kickInfo">The kick metadata.</param>
+        void RecordInactiveKick(string sessionId, InactiveKickInfo kickInfo);
+
+        /// <summary>
+        /// Consumes any pending inactive kick for the specified session or user/device pair.
+        /// </summary>
+        /// <param name="sessionId">The current session identifier.</param>
+        /// <param name="userId">The current user identifier.</param>
+        /// <param name="deviceId">The current device identifier.</param>
+        /// <returns>The pending kick info, or <c>null</c> if none is pending.</returns>
+        InactiveKickInfo ConsumePendingInactiveKick(string sessionId, Guid userId, string deviceId);
+
+        /// <summary>
+        /// Refreshes the background inactive-check timer after configuration changes.
+        /// </summary>
+        void RefreshInactiveCheckTimer();
+
+        /// <summary>
         /// Sends the play command.
         /// </summary>
         /// <param name="controllingSessionId">The controlling session identifier.</param>

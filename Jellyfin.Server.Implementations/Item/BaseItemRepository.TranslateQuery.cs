@@ -582,8 +582,12 @@ public sealed partial class BaseItemRepository
                 // Match each version on its own progress rather than coalescing onto the primary.
                 var inProgressIds = inProgress.Select(ud => ud.ItemId);
 
-                baseQuery = baseQuery.Where(folderIsResumableFilter
-                    .Or(IsFolderFilter.Not().And(e => inProgressIds.Contains(e.Id))));
+                var resumableMedia = IsFolderFilter.Not().And(e => inProgressIds.Contains(e.Id));
+
+                // Folders have no media type, so asking for one rules them out. Leaving them out of the query lets the
+                // database start at the few videos in progress instead of checking every item of the library.
+                var foldersCanMatch = filter.MediaTypes.Length == 0 || filter.MediaTypes.Contains(MediaType.Unknown);
+                baseQuery = baseQuery.Where(foldersCanMatch ? folderIsResumableFilter.Or(resumableMedia) : resumableMedia);
 
                 // When several versions of the same item are in progress, keep only the most recently played one, use id as tiebreaker.
                 // Only in-progress siblings can eliminate a candidate: a version without progress has a NULL max LastPlayedDate,

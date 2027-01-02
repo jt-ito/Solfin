@@ -118,6 +118,13 @@ public class SqlSearchProvider : IInternalSearchProvider
         }
 
         var limit = query.Limit ?? DefaultSearchLimit;
+
+        var snapshot = await _nameIndex.GetAsync(cancellationToken).ConfigureAwait(false);
+        if (snapshot.IsComplete)
+        {
+            return await SearchInMemoryAsync(snapshot, query, rawSearchTerm, cleanSearchTerm, limit, cancellationToken).ConfigureAwait(false);
+        }
+
         var best = new Dictionary<Guid, float>();
 
         var dbContext = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -140,8 +147,8 @@ public class SqlSearchProvider : IInternalSearchProvider
                 await AddWordMatchesAsync(dbContext, query, words, limit, best, cancellationToken).ConfigureAwait(false);
             }
 
-            // Little or nothing yet: forgive a typo.
-            if (best.Count < FuzzyTriggerCount)
+            // Little or nothing yet: forgive a typo (skip for 1-2 char terms where fuzzy matching is noisy).
+            if (cleanSearchTerm.Length > 2 && best.Count < FuzzyTriggerCount)
             {
                 await AddFuzzyMatchesAsync(dbContext, query, cleanSearchTerm, limit, best, cancellationToken).ConfigureAwait(false);
             }
@@ -153,6 +160,230 @@ public class SqlSearchProvider : IInternalSearchProvider
             .Take(limit)
             .Select(x => new SearchResult(x.Key, x.Value))
             .ToArray();
+    }
+
+    private async Task<IReadOnlyList<SearchResult>> SearchInMemoryAsync(
+        SearchNameIndex.Snapshot snapshot,
+        SearchProviderQuery query,
+        string rawSearchTerm,
+        string cleanSearchTerm,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        HashSet<string>? includeTypes = null;
+        HashSet<string>? excludeTypes = null;
+        if (query.IncludeItemTypes.Length > 0)
+        {
+            var names = MapKindsToTypeNames(query.IncludeItemTypes);
+            if (names.Count > 0)
+            {
+                includeTypes = new HashSet<string>(names, StringComparer.Ordinal);
+            }
+        }
+        else if (query.ExcludeItemTypes.Length > 0)
+        {
+            var names = MapKindsToTypeNames(query.ExcludeItemTypes);
+            if (names.Count > 0)
+            {
+                excludeTypes = new HashSet<string>(names, StringComparer.Ordinal);
+            }
+        }
+
+        HashSet<string>? mediaTypes = null;
+        if (query.MediaTypes.Length > 0)
+        {
+            mediaTypes = new HashSet<string>(query.MediaTypes.Select(m => m.ToString()), StringComparer.Ordinal);
+        }
+
+        bool MatchesFilters(in SearchNameIndex.Entry entry)
+        {
+            if (includeTypes is not null && !includeTypes.Contains(entry.Type))
+            {
+                return false;
+            }
+
+            if (excludeTypes is not null && excludeTypes.Contains(entry.Type))
+            {
+                return false;
+            }
+
+            if (mediaTypes is not null && (entry.MediaType is null || !mediaTypes.Contains(entry.MediaType)))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        var inMemBest = new Dictionary<Guid, float>();
+        var matchedPrimaryVersions = new Dictionary<Guid, Guid>();
+
+        void ScorePhrase(string term, float scoreFactor)
+        {
+            var cleanTerm = term.GetCleanValue();
+            if (string.IsNullOrEmpty(cleanTerm))
+            {
+                return;
+            }
+
+            var cleanPrefix = cleanTerm + " ";
+            var rawLower = term.ToLowerInvariant();
+            var sortNameShape = BaseItem.GetSortName(term, true, _configurationManager.Configuration);
+            var sortLower = string.IsNullOrWhiteSpace(sortNameShape) ? null : sortNameShape.ToLowerInvariant();
+
+            var entries = snapshot.Entries;
+            for (var i = 0; i < entries.Length; i++)
+            {
+                ref readonly var entry = ref entries[i];
+                if (!MatchesFilters(in entry))
+                {
+                    continue;
+                }
+
+                float score = 0f;
+                if (string.Equals(entry.CleanName, cleanTerm, StringComparison.Ordinal))
+                {
+                    score = ExactMatchScore;
+                }
+                else if (entry.CleanName.StartsWith(cleanTerm, StringComparison.Ordinal))
+                {
+                    score = PrefixMatchScore;
+                }
+                else if (entry.CleanName.Contains(cleanPrefix, StringComparison.Ordinal))
+                {
+                    score = WordPrefixMatchScore;
+                }
+                else if (entry.CleanName.Contains(cleanTerm, StringComparison.Ordinal)
+                    || (entry.OriginalTitleLower is not null && entry.OriginalTitleLower.Contains(rawLower, StringComparison.Ordinal))
+                    || (sortLower is not null && entry.SortNameLower is not null && entry.SortNameLower.Contains(sortLower, StringComparison.Ordinal)))
+                {
+                    score = ContainsMatchScore;
+                }
+
+                if (score > 0f)
+                {
+                    Keep(inMemBest, entry.Id, (score + LengthBonus(entry.CleanName.Length)) * scoreFactor);
+                    if (entry.PrimaryVersionId.HasValue)
+                    {
+                        matchedPrimaryVersions[entry.Id] = entry.PrimaryVersionId.Value;
+                    }
+                }
+            }
+        }
+
+        ScorePhrase(rawSearchTerm, 1f);
+
+        var aliases = SearchMatching.GetAliasTerms(_configurationManager.Configuration.SearchAliases, cleanSearchTerm);
+        foreach (var alias in aliases)
+        {
+            ScorePhrase(alias, AliasScoreFactor);
+        }
+
+        var words = cleanSearchTerm.Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+        if (words.Length > 1)
+        {
+            var entries = snapshot.Entries;
+            for (var i = 0; i < entries.Length; i++)
+            {
+                ref readonly var entry = ref entries[i];
+                if (!MatchesFilters(in entry))
+                {
+                    continue;
+                }
+
+                var allFound = true;
+                for (var w = 0; w < words.Length; w++)
+                {
+                    var word = words[w];
+                    if (!entry.CleanName.Contains(word, StringComparison.Ordinal)
+                        && (entry.OriginalTitleLower is null || !entry.OriginalTitleLower.Contains(word, StringComparison.Ordinal)))
+                    {
+                        allFound = false;
+                        break;
+                    }
+                }
+
+                if (allFound)
+                {
+                    Keep(inMemBest, entry.Id, WordsMatchScore + LengthBonus(entry.CleanName.Length));
+                    if (entry.PrimaryVersionId.HasValue)
+                    {
+                        matchedPrimaryVersions[entry.Id] = entry.PrimaryVersionId.Value;
+                    }
+                }
+            }
+        }
+
+        if (cleanSearchTerm.Length > 2 && inMemBest.Count < FuzzyTriggerCount)
+        {
+            var queryWords = SearchMatching.SplitWords(cleanSearchTerm);
+            var distances = queryWords.Select(word => SearchMatching.GetWordDistances(word, snapshot.Vocabulary)).ToArray();
+
+            var entries = snapshot.Entries;
+            for (var i = 0; i < entries.Length; i++)
+            {
+                ref readonly var entry = ref entries[i];
+                if (!MatchesFilters(in entry))
+                {
+                    continue;
+                }
+
+                var distance = TotalDistance(distances, entry.Words);
+                if (entry.OriginalWords.Length > 0)
+                {
+                    var original = TotalDistance(distances, entry.OriginalWords);
+                    if (original is not null && (distance is null || original < distance))
+                    {
+                        distance = original;
+                    }
+                }
+
+                if (distance is not null)
+                {
+                    var typos = Math.Min(distance.Value, 9);
+                    Keep(inMemBest, entry.Id, FuzzyMatchScore - (typos * FuzzyDistancePenalty) + LengthBonus(entry.CleanName.Length));
+                    if (entry.PrimaryVersionId.HasValue)
+                    {
+                        matchedPrimaryVersions[entry.Id] = entry.PrimaryVersionId.Value;
+                    }
+                }
+            }
+        }
+
+        if (inMemBest.Count == 0)
+        {
+            return [];
+        }
+
+        // Who may see what is only known to the database, so it is asked before the list is cut to the limit: otherwise a
+        // restricted user, or a search inside one library, gets nothing when better-scoring hidden items fill the list.
+        // shortcut: only the best 5000 matches are checked; page through them if that ever leaves a search short.
+        var candidateIds = inMemBest
+            .OrderByDescending(x => x.Value)
+            .ThenBy(x => x.Key)
+            .Take(Math.Max(limit * 2, 5000))
+            .Select(x => x.Key)
+            .ToArray();
+
+        var dbContext = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (dbContext.ConfigureAwait(false))
+        {
+            var visibleIds = (await Candidates(dbContext, query)
+                .Where(e => candidateIds.Contains(e.Id))
+                .Select(e => e.Id)
+                .ToArrayAsync(cancellationToken)
+                .ConfigureAwait(false))
+                .ToHashSet();
+
+            // Another version of a title is left out only when the title itself can be seen.
+            return visibleIds
+                .Where(id => !matchedPrimaryVersions.TryGetValue(id, out var primary) || !visibleIds.Contains(primary))
+                .Select(id => new SearchResult(id, inMemBest[id]))
+                .OrderByDescending(r => r.Score)
+                .ThenBy(r => r.ItemId)
+                .Take(limit)
+                .ToArray();
+        }
     }
 
     // A shorter name that matches is closer to what was typed than a long one, so it ranks first among equals. The bonus
@@ -197,6 +428,37 @@ public class SqlSearchProvider : IInternalSearchProvider
         }
 
         var cleanPrefix = cleanSearchTerm + " ";
+
+        // Fast prefix-first pass: CleanName StartsWith avoids full-table '%term%' scans
+        // and is especially critical for 1-2 character queries.
+        var prefixQuery = ExcludeVersionsOfMatchedPrimaries(
+            Candidates(dbContext, query)
+                .Where(e => e.CleanName!.StartsWith(cleanSearchTerm)));
+
+        var prefixRows = await prefixQuery
+            .Select(e => new
+            {
+                e.Id,
+                Length = e.CleanName!.Length,
+                Score = (e.CleanName == cleanSearchTerm) ? ExactMatchScore : PrefixMatchScore
+            })
+            .OrderByDescending(x => x.Score)
+            .ThenBy(x => x.Length)
+            .ThenBy(x => x.Id)
+            .Take(limit)
+            .ToArrayAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        foreach (var row in prefixRows)
+        {
+            Keep(best, row.Id, (row.Score + LengthBonus(row.Length)) * scoreFactor);
+        }
+
+        if (prefixRows.Length >= limit || (cleanSearchTerm.Length == 1 && prefixRows.Length > 0))
+        {
+            return;
+        }
+
         // OriginalTitle is stored mixed-case and isn't pre-normalized like CleanName,
         // so match it via a case-insensitive LIKE rather than a per-row case conversion
         // that may not translate to SQL on every provider.

@@ -14,14 +14,15 @@ mkdir -p "$stage/ffmpeg" "$out/files" "$out/ff"
 dotnet publish "$root/Jellyfin.Server/Jellyfin.Server.csproj" -c Release -r "$rid" --self-contained \
     -p:DebugSymbols=false -p:DebugType=None -o "$stage/jellyfin"
 cp -r "$web" "$stage/jellyfin-web"
+bash "$root/deployment/toridame/postgres.sh" "$rid" "$stage/jellyfin"
 
 # Jellyfin's own ffmpeg build, so transcoding works without installing anything else.
 case $rid in
-    win-x64) ff=windows/latest-7.x/win64 ;;
-    osx-x64) ff=macos/latest-7.x/x86_64 ;;
-    osx-arm64) ff=macos/latest-7.x/arm64 ;;
-    linux-x64) ff=linux/latest-7.x/amd64 ;;
-    linux-arm64) ff=linux/latest-7.x/arm64 ;;
+    win-x64) ff=windows/latest-8.x/win64 ;;
+    osx-x64) ff=macos/latest-8.x/x86_64 ;;
+    osx-arm64) ff=macos/latest-8.x/arm64 ;;
+    linux-x64) ff=linux/latest-8.x/amd64 ;;
+    linux-arm64) ff=linux/latest-8.x/arm64 ;;
     *) echo "unknown rid $rid" >&2; exit 1 ;;
 esac
 base=https://repo.jellyfin.org/files/ffmpeg/$ff

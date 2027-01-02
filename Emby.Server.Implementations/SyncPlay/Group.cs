@@ -73,6 +73,30 @@ namespace Emby.Server.Implementations.SyncPlay
         private IGroupState _state;
 
         /// <summary>
+        /// The PIN required to join when <see cref="IsPrivate"/> is true.
+        /// </summary>
+        private const int MaxPinFailures = 5;
+
+        private static readonly TimeSpan _pinLockout = TimeSpan.FromMinutes(5);
+
+        // Who already gave the right PIN: a device that lost its connection gets back in without typing it again.
+        private readonly HashSet<Guid> _admitted = new HashSet<Guid>();
+
+        private readonly Dictionary<Guid, (int Count, DateTime Last)> _pinFailures = new Dictionary<Guid, (int, DateTime)>();
+
+        // How close to its end an item counts as finished.
+        private static readonly TimeSpan _endMargin = TimeSpan.FromSeconds(10);
+
+        private static readonly TimeSpan _reactionCooldown = TimeSpan.FromSeconds(1);
+
+        private readonly Dictionary<Guid, DateTime> _lastReaction = new Dictionary<Guid, DateTime>();
+
+        private string _pin;
+
+        // Who created the group: they are the host again whenever they are in it.
+        private Guid _ownerUserId;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="Group" /> class.
         /// </summary>
         /// <param name="loggerFactory">The logger factory.</param>
@@ -122,7 +146,7 @@ namespace Emby.Server.Implementations.SyncPlay
         /// Gets the maximum offset error accepted for position reported by clients, in milliseconds.
         /// </summary>
         /// <value>The maximum offset error.</value>
-        public long MaxPlaybackOffset { get; } = 500;
+        public long MaxPlaybackOffset { get; } = 1500;
 
         /// <summary>
         /// Gets the maximum time, in milliseconds, the group waits for its members to report ready.
@@ -148,6 +172,31 @@ namespace Emby.Server.Implementations.SyncPlay
         /// </summary>
         /// <value>The group name.</value>
         public string GroupName { get; private set; }
+
+        /// <summary>
+        /// Gets the user identifier of the group host.
+        /// </summary>
+        public Guid HostUserId { get; private set; }
+
+        /// <summary>
+        /// Gets a value indicating whether joining requires a PIN.
+        /// </summary>
+        public bool IsPrivate { get; private set; }
+
+        /// <summary>
+        /// Gets a value indicating whether all participants may control play, pause, and seek.
+        /// </summary>
+        public bool AllowAllPlaybackControl { get; private set; } = true;
+
+        /// <summary>
+        /// Gets a value indicating whether all participants may change the video or queue.
+        /// </summary>
+        public bool AllowAllQueueControl { get; private set; } = true;
+
+        /// <summary>
+        /// Gets a value indicating whether all participants may send reactions.
+        /// </summary>
+        public bool AllowAllReactions { get; private set; } = true;
 
         /// <summary>
         /// Gets the group identifier.
@@ -296,6 +345,13 @@ namespace Emby.Server.Implementations.SyncPlay
         public void CreateGroup(SessionInfo session, NewGroupRequest request, CancellationToken cancellationToken)
         {
             GroupName = request.GroupName;
+            HostUserId = _ownerUserId = session.UserId;
+            IsPrivate = request.IsPrivate && !string.IsNullOrEmpty(request.Pin);
+            _pin = IsPrivate ? request.Pin : null;
+            _admitted.Add(session.UserId);
+            AllowAllPlaybackControl = request.AllowAllPlaybackControl;
+            AllowAllQueueControl = request.AllowAllQueueControl;
+            AllowAllReactions = request.AllowAllReactions;
             AddSession(session);
 
             var sessionIsPlayingAnItem = session.FullNowPlayingItem is not null;
@@ -337,8 +393,20 @@ namespace Emby.Server.Implementations.SyncPlay
         {
             AddSession(session);
 
+            var hostReturned = session.UserId.Equals(_ownerUserId) && !HostUserId.Equals(_ownerUserId);
+            if (hostReturned)
+            {
+                HostUserId = _ownerUserId;
+            }
+
             var updateSession = new SyncPlayGroupJoinedUpdate(GroupId, GetInfo());
             SendGroupUpdate(session, SyncPlayBroadcastType.CurrentSession, updateSession, cancellationToken);
+
+            if (hostReturned)
+            {
+                var groupUpdate = new SyncPlayGroupUpdate(GroupId, GetInfo());
+                SendGroupUpdate(session, SyncPlayBroadcastType.AllExceptCurrentSession, groupUpdate, cancellationToken);
+            }
 
             var updateOthers = new SyncPlayUserJoinedUpdate(GroupId, session.UserName);
             SendGroupUpdate(session, SyncPlayBroadcastType.AllExceptCurrentSession, updateOthers, cancellationToken);
@@ -366,7 +434,218 @@ namespace Emby.Server.Implementations.SyncPlay
             var updateOthers = new SyncPlayUserLeftUpdate(GroupId, session.UserName);
             SendGroupUpdate(session, SyncPlayBroadcastType.AllExceptCurrentSession, updateOthers, cancellationToken);
 
+            if (session.UserId.Equals(HostUserId) && !_participants.Values.Any(m => m.UserId.Equals(HostUserId)))
+            {
+                var nextHost = _participants.Values.FirstOrDefault();
+                if (nextHost is not null)
+                {
+                    HostUserId = nextHost.UserId;
+                    var groupUpdate = new SyncPlayGroupUpdate(GroupId, GetInfo());
+                    SendGroupUpdate(session, SyncPlayBroadcastType.AllGroup, groupUpdate, cancellationToken);
+                }
+            }
+
             _logger.LogInformation("Session {SessionId} left group {GroupId}.", session.Id, GroupId.ToString());
+        }
+
+        /// <summary>
+        /// Whether a user may join. Wrong PINs are counted, so a short one can't be tried out.
+        /// </summary>
+        /// <param name="userId">The user asking.</param>
+        /// <param name="pin">The PIN given, if any.</param>
+        /// <returns>True when the user may join.</returns>
+        public bool VerifyPin(Guid userId, string pin)
+        {
+            if (!IsPrivate || userId.Equals(HostUserId) || userId.Equals(_ownerUserId) || _admitted.Contains(userId))
+            {
+                return true;
+            }
+
+            var failures = _pinFailures.GetValueOrDefault(userId);
+            if (DateTime.UtcNow - failures.Last >= _pinLockout)
+            {
+                failures.Count = 0;
+            }
+
+            if (failures.Count >= MaxPinFailures)
+            {
+                return false;
+            }
+
+            if (!string.Equals(_pin, pin, StringComparison.Ordinal))
+            {
+                // Joining without a PIN is how a client finds out that one is needed, not a guess.
+                if (!string.IsNullOrEmpty(pin))
+                {
+                    _pinFailures[userId] = (failures.Count + 1, DateTime.UtcNow);
+                }
+
+                return false;
+            }
+
+            _admitted.Add(userId);
+            _pinFailures.Remove(userId);
+            return true;
+        }
+
+        // A new PIN keeps the people who are in the group, not the ones who left.
+        private void SetPin(string pin)
+        {
+            if (string.Equals(_pin, pin, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _pin = pin;
+            _admitted.Clear();
+            _admitted.UnionWith(_participants.Values.Select(member => member.UserId));
+        }
+
+        /// <summary>
+        /// Whether a user is shut out for a while after too many wrong PINs.
+        /// </summary>
+        /// <param name="userId">The user.</param>
+        /// <returns><c>true</c> if locked out.</returns>
+        public bool IsPinLocked(Guid userId)
+        {
+            var failures = _pinFailures.GetValueOrDefault(userId);
+            return failures.Count >= MaxPinFailures && DateTime.UtcNow - failures.Last < _pinLockout;
+        }
+
+        /// <summary>
+        /// Checks whether the session may control play, pause, stop, and seek.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> if permitted; otherwise <c>false</c>.</returns>
+        public bool CanControlPlayback(SessionInfo session)
+            => AllowAllPlaybackControl || session.UserId.Equals(HostUserId);
+
+        /// <summary>
+        /// Checks whether the session may change the playing item or queue.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> if permitted; otherwise <c>false</c>.</returns>
+        public bool CanEditQueue(SessionInfo session)
+            => AllowAllQueueControl || session.UserId.Equals(HostUserId);
+
+        /// <summary>
+        /// Checks whether the session may send reactions.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> if permitted; otherwise <c>false</c>.</returns>
+        public bool CanSendReaction(SessionInfo session)
+            => AllowAllReactions || session.UserId.Equals(HostUserId);
+
+        /// <summary>
+        /// Counts a reaction against the cooldown, so that one person can't flood the others.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> if the reaction may be shown.</returns>
+        public bool TryReact(SessionInfo session)
+        {
+            if (!CanSendReaction(session))
+            {
+                return false;
+            }
+
+            var now = DateTime.UtcNow;
+            if (_lastReaction.TryGetValue(session.UserId, out var last) && now - last < _reactionCooldown)
+            {
+                return false;
+            }
+
+            _lastReaction[session.UserId] = now;
+            return true;
+        }
+
+        // Every player asks for the next item when one ends, whoever may edit the queue.
+        private bool IsPlayingItemFinished()
+        {
+            var position = PositionTicks;
+            if (_state.Type == GroupStateType.Playing)
+            {
+                position += Math.Max((DateTime.UtcNow - LastActivity).Ticks, 0);
+            }
+
+            return RunTimeTicks > 0 && position >= RunTimeTicks - _endMargin.Ticks;
+        }
+
+        /// <summary>
+        /// Updates group settings when requested by the group host.
+        /// </summary>
+        /// <param name="session">The requesting session.</param>
+        /// <param name="groupName">Optional new group name.</param>
+        /// <param name="isPrivate">Optional privacy flag.</param>
+        /// <param name="pin">Optional PIN.</param>
+        /// <param name="allowAllPlaybackControl">Optional playback control permission.</param>
+        /// <param name="allowAllQueueControl">Optional queue edit permission.</param>
+        /// <param name="allowAllReactions">Optional reaction permission.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns><c>true</c> if updated; <c>false</c> if unauthorized or invalid.</returns>
+        public bool UpdateSettings(
+            SessionInfo session,
+            string groupName,
+            bool? isPrivate,
+            string pin,
+            bool? allowAllPlaybackControl,
+            bool? allowAllQueueControl,
+            bool? allowAllReactions,
+            CancellationToken cancellationToken)
+        {
+            if (!session.UserId.Equals(HostUserId))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(groupName))
+            {
+                GroupName = groupName.Trim();
+            }
+
+            if (isPrivate.HasValue)
+            {
+                if (isPrivate.Value)
+                {
+                    if (!string.IsNullOrEmpty(pin))
+                    {
+                        SetPin(pin);
+                    }
+                    else if (string.IsNullOrEmpty(_pin))
+                    {
+                        return false;
+                    }
+
+                    IsPrivate = true;
+                }
+                else
+                {
+                    IsPrivate = false;
+                    _pin = null;
+                }
+            }
+            else if (IsPrivate && !string.IsNullOrEmpty(pin))
+            {
+                SetPin(pin);
+            }
+
+            if (allowAllPlaybackControl.HasValue)
+            {
+                AllowAllPlaybackControl = allowAllPlaybackControl.Value;
+            }
+
+            if (allowAllQueueControl.HasValue)
+            {
+                AllowAllQueueControl = allowAllQueueControl.Value;
+            }
+
+            if (allowAllReactions.HasValue)
+            {
+                AllowAllReactions = allowAllReactions.Value;
+            }
+
+            var groupUpdate = new SyncPlayGroupUpdate(GroupId, GetInfo());
+            SendGroupUpdate(session, SyncPlayBroadcastType.AllGroup, groupUpdate, cancellationToken);
+            return true;
         }
 
         /// <summary>
@@ -391,6 +670,47 @@ namespace Emby.Server.Implementations.SyncPlay
             //      Once all clients report to be ready the group's state can change to Playing or Paused.
             // - Playing: clients have some media loaded and playback is unpaused.
             // - Paused: clients have some media loaded but playback is currently paused.
+            if (request is UnpauseGroupRequest or PauseGroupRequest or StopGroupRequest or SeekGroupRequest
+                && !CanControlPlayback(session))
+            {
+                _logger.LogDebug("Session {SessionId} is not allowed to control playback in group {GroupId}.", session.Id, GroupId.ToString());
+                return;
+            }
+
+            if (request is PlayGroupRequest
+                or SetPlaylistItemGroupRequest
+                or RemoveFromPlaylistGroupRequest
+                or MovePlaylistItemGroupRequest
+                or QueueGroupRequest
+                or NextItemGroupRequest
+                or PreviousItemGroupRequest
+                or SetRepeatModeGroupRequest
+                or SetShuffleModeGroupRequest
+                && !CanEditQueue(session)
+                && !(request is NextItemGroupRequest && IsPlayingItemFinished()))
+            {
+                _logger.LogDebug("Session {SessionId} is not allowed to edit the queue in group {GroupId}.", session.Id, GroupId.ToString());
+                return;
+            }
+
+            if (request is IgnoreWaitGroupRequest { IgnoreWait: true })
+            {
+                SetIgnoreGroupWait(session, true);
+                if (_participants.Count > 0 && _participants.Values.All(member => member.IgnoreGroupWait))
+                {
+                    if (_state.Type != GroupStateType.Idle)
+                    {
+                        var prevState = _state.Type;
+                        SetAllBuffering(false);
+                        var idleState = new IdleGroupState(_loggerFactory);
+                        SetState(idleState);
+                        idleState.HandleRequest(new StopGroupRequest(), this, prevState, session, cancellationToken);
+                    }
+
+                    return;
+                }
+            }
+
             request.Apply(this, _state, session, cancellationToken);
         }
 
@@ -401,7 +721,17 @@ namespace Emby.Server.Implementations.SyncPlay
         public GroupInfoDto GetInfo()
         {
             var participants = _participants.Values.Select(session => session.UserName).Distinct().ToList();
-            return new GroupInfoDto(GroupId, GroupName, _state.Type, participants, DateTime.UtcNow);
+            return new GroupInfoDto(
+                GroupId,
+                GroupName,
+                _state.Type,
+                participants,
+                DateTime.UtcNow,
+                HostUserId,
+                IsPrivate,
+                AllowAllPlaybackControl,
+                AllowAllQueueControl,
+                AllowAllReactions);
         }
 
         /// <summary>

@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
@@ -66,6 +67,12 @@ namespace Emby.Server.Implementations.Session
             = new(StringComparer.OrdinalIgnoreCase);
 
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, string>> _activeLiveStreamSessions
+            = new(StringComparer.OrdinalIgnoreCase);
+
+        // A notice nobody came back for is not shown days later.
+        private static readonly TimeSpan _inactiveKickLifetime = TimeSpan.FromHours(12);
+
+        private readonly ConcurrentDictionary<string, (InactiveKickInfo Info, DateTime At)> _pendingInactiveKicks
             = new(StringComparer.OrdinalIgnoreCase);
 
         private Timer _idleTimer;
@@ -617,7 +624,20 @@ namespace Emby.Server.Implementations.Session
         {
             _idleTimer ??= new Timer(CheckForIdlePlayback, null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
 
-            if (_config.Configuration.InactiveSessionThreshold > 0)
+            if (_config.Configuration.InactiveSessionThreshold > 0 || _config.Configuration.AutoKickInactiveEnabled)
+            {
+                _inactiveTimer ??= new Timer(CheckForInactiveSteams, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+            }
+            else
+            {
+                StopInactiveCheckTimer();
+            }
+        }
+
+        /// <inheritdoc />
+        public void RefreshInactiveCheckTimer()
+        {
+            if (_config.Configuration.InactiveSessionThreshold > 0 || _config.Configuration.AutoKickInactiveEnabled)
             {
                 _inactiveTimer ??= new Timer(CheckForInactiveSteams, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
             }
@@ -679,36 +699,96 @@ namespace Emby.Server.Implementations.Session
             else
             {
                 StopIdleCheckTimer();
+                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
             }
         }
 
         private async void CheckForInactiveSteams(object state)
         {
-            var inactiveSessions = Sessions.Where(i =>
-                    i.NowPlayingItem is not null
-                    && i.PlayState.IsPaused
-                    && (DateTime.UtcNow - i.LastPausedDate).Value.TotalMinutes > _config.Configuration.InactiveSessionThreshold);
-
-            foreach (var session in inactiveSessions)
+            if (_config.Configuration.AutoKickInactiveEnabled)
             {
-                _logger.LogDebug("Session {Session} has been inactive for {InactiveTime} minutes. Stopping it.", session.Id, _config.Configuration.InactiveSessionThreshold);
+                var thresholdMinutes = Math.Max(0, _config.Configuration.AutoKickInactiveMinutes);
+                var autoKickSessions = Sessions.Where(i =>
+                        i.NowPlayingItem is not null
+                        && i.PlayState.IsPaused
+                        && i.LastPausedDate.HasValue
+                        && (DateTime.UtcNow - i.LastPausedDate.Value).TotalMinutes >= thresholdMinutes);
 
-                try
+                foreach (var session in autoKickSessions)
                 {
-                    await SendPlaystateCommand(
-                        session.Id,
-                        session.Id,
-                        new PlaystateRequest()
-                        {
-                            Command = PlaystateCommand.Stop,
-                            ControllingUserId = session.UserId.ToString(),
-                            SeekPositionTicks = session.PlayState?.PositionTicks
-                        },
-                        CancellationToken.None).ConfigureAwait(true);
+                    var pausedMinutes = Math.Max(0, (int)Math.Floor((DateTime.UtcNow - session.LastPausedDate!.Value).TotalMinutes));
+                    var durationText = FormatInactiveDurationMinutes(pausedMinutes);
+                    _logger.LogDebug("Session {Session} has been paused for {Minutes} minutes. Auto-kicking.", session.Id, pausedMinutes);
+
+                    try
+                    {
+                        RecordInactiveKick(
+                            session.Id,
+                            new InactiveKickInfo
+                            {
+                                DurationText = durationText,
+                                ItemId = session.NowPlayingItem?.Id,
+                                PositionTicks = session.PlayState?.PositionTicks
+                            });
+
+                        await SendMessageCommand(
+                            session.Id,
+                            session.Id,
+                            new MessageCommand
+                            {
+                                Header = "__SOLFIN_INACTIVE_KICK__",
+                                Text = durationText
+                            },
+                            CancellationToken.None).ConfigureAwait(true);
+
+                        await SendPlaystateCommand(
+                            session.Id,
+                            session.Id,
+                            new PlaystateRequest
+                            {
+                                Command = PlaystateCommand.Stop,
+                                ControllingUserId = session.UserId.ToString("N", CultureInfo.InvariantCulture),
+                                SeekPositionTicks = session.PlayState?.PositionTicks
+                            },
+                            CancellationToken.None).ConfigureAwait(true);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Error auto-kicking inactive session {Session}.", session.Id);
+                    }
                 }
-                catch (Exception ex)
+            }
+
+            if (_config.Configuration.InactiveSessionThreshold > 0)
+            {
+                var inactiveSessions = Sessions.Where(i =>
+                        i.NowPlayingItem is not null
+                        && i.PlayState.IsPaused
+                        && i.LastPausedDate.HasValue
+                        && (DateTime.UtcNow - i.LastPausedDate.Value).TotalMinutes > _config.Configuration.InactiveSessionThreshold);
+
+                foreach (var session in inactiveSessions)
                 {
-                    _logger.LogDebug(ex, "Error calling SendPlaystateCommand for stopping inactive session {Session}.", session.Id);
+                    _logger.LogDebug("Session {Session} has been inactive for {InactiveTime} minutes. Stopping it.", session.Id, _config.Configuration.InactiveSessionThreshold);
+
+                    try
+                    {
+                        await SendPlaystateCommand(
+                            session.Id,
+                            session.Id,
+                            new PlaystateRequest()
+                            {
+                                Command = PlaystateCommand.Stop,
+                                ControllingUserId = session.UserId.ToString(),
+                                SeekPositionTicks = session.PlayState?.PositionTicks
+                            },
+                            CancellationToken.None).ConfigureAwait(true);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Error calling SendPlaystateCommand for stopping inactive session {Session}.", session.Id);
+                    }
                 }
             }
 
@@ -718,6 +798,25 @@ namespace Emby.Server.Implementations.Session
             {
                 StopInactiveCheckTimer();
             }
+        }
+
+        private static string FormatInactiveDurationMinutes(int minutes)
+        {
+            if (minutes < 60)
+            {
+                return minutes == 1 ? "1 minute" : string.Format(CultureInfo.InvariantCulture, "{0} minutes", minutes);
+            }
+
+            var hours = minutes / 60;
+            var remMinutes = minutes % 60;
+            var hourLabel = hours == 1 ? "1 hour" : string.Format(CultureInfo.InvariantCulture, "{0} hours", hours);
+            if (remMinutes == 0)
+            {
+                return hourLabel;
+            }
+
+            var minLabel = remMinutes == 1 ? "1 minute" : string.Format(CultureInfo.InvariantCulture, "{0} minutes", remMinutes);
+            return hourLabel + " " + minLabel;
         }
 
         private BaseItem GetNowPlayingItem(SessionInfo session, Guid itemId)
@@ -1316,6 +1415,46 @@ namespace Emby.Server.Implementations.Session
             return SendGeneralCommand(controllingSessionId, sessionId, generalCommand, cancellationToken);
         }
 
+        private static string GetInactiveKickDeviceKey(Guid userId, string deviceId)
+            => userId.ToString("N", CultureInfo.InvariantCulture) + ":" + (deviceId ?? string.Empty);
+
+        /// <inheritdoc />
+        public void RecordInactiveKick(string sessionId, InactiveKickInfo kickInfo)
+        {
+            if (string.IsNullOrEmpty(sessionId) || kickInfo is null)
+            {
+                return;
+            }
+
+            _pendingInactiveKicks[sessionId] = (kickInfo, DateTime.UtcNow);
+
+            if (_activeConnections.TryGetValue(sessionId, out var session) && !string.IsNullOrEmpty(session.DeviceId))
+            {
+                _pendingInactiveKicks[GetInactiveKickDeviceKey(session.UserId, session.DeviceId)] = (kickInfo, DateTime.UtcNow);
+            }
+        }
+
+        /// <inheritdoc />
+        public InactiveKickInfo ConsumePendingInactiveKick(string sessionId, Guid userId, string deviceId)
+        {
+            InactiveKickInfo found = null;
+
+            if (!string.IsNullOrEmpty(sessionId) && _pendingInactiveKicks.TryRemove(sessionId, out var bySession))
+            {
+                found = Fresh(bySession);
+            }
+
+            if (!string.IsNullOrEmpty(deviceId) && _pendingInactiveKicks.TryRemove(GetInactiveKickDeviceKey(userId, deviceId), out var byDevice))
+            {
+                found ??= Fresh(byDevice);
+            }
+
+            return found;
+        }
+
+        private static InactiveKickInfo Fresh((InactiveKickInfo Info, DateTime At) kick)
+            => DateTime.UtcNow - kick.At < _inactiveKickLifetime ? kick.Info : null;
+
         /// <inheritdoc />
         public Task SendGeneralCommand(string controllingSessionId, string sessionId, GeneralCommand command, CancellationToken cancellationToken)
         {
@@ -1769,8 +1908,13 @@ namespace Emby.Server.Implementations.Session
                 throw new SecurityException("User is not allowed access from this device.");
             }
 
-            int sessionsCount = Sessions.Count(i => i.UserId.Equals(user.Id));
-            int maxActiveSessions = user.MaxActiveSessions;
+            var isSeerrLogin = IsSeerrSession(request.App, request.DeviceName);
+            // Seerr signs in for its users and must not take one of their places. The name is whatever a client says it is,
+            // so it only gets one place of its own, not a way around the limit.
+            int sessionsCount = Sessions.Count(i => i.UserId.Equals(user.Id)
+                && IsSeerrSession(i.Client, i.DeviceName) == isSeerrLogin
+                && !(isSeerrLogin && string.Equals(i.DeviceId, request.DeviceId, StringComparison.Ordinal)));
+            int maxActiveSessions = isSeerrLogin ? Math.Min(user.MaxActiveSessions, 1) : user.MaxActiveSessions;
             _logger.LogInformation("Current/Max sessions for user {User}: {Sessions}/{Max}", user.Username, sessionsCount, maxActiveSessions);
             if (maxActiveSessions >= 1 && sessionsCount >= maxActiveSessions)
             {
@@ -1798,6 +1942,10 @@ namespace Emby.Server.Implementations.Session
             await _eventManager.PublishAsync(new AuthenticationResultEventArgs(returnResult)).ConfigureAwait(false);
             return returnResult;
         }
+
+        private static bool IsSeerrSession(string client, string deviceName)
+            => (!string.IsNullOrEmpty(client) && client.Contains("seerr", StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(deviceName) && deviceName.Contains("seerr", StringComparison.OrdinalIgnoreCase));
 
         internal async Task<string> GetAuthorizationToken(User user, string deviceId, string app, string appVersion, string deviceName)
         {

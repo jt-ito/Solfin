@@ -232,26 +232,31 @@ public class MediaSegmentManager : IMediaSegmentManager
                 query = query.Where(e => typeFilter.Contains(e.Type));
             }
 
-            if (filterByProvider)
-            {
-                var providerIds = _segmentProviders
-                    .Where(e => IsEnabled(e, libraryOptions))
-                    .Select(f => GetProviderId(f.Name))
-                    .ToArray();
-                if (providerIds.Length == 0)
-                {
-                    return [];
-                }
-
-                query = query.Where(e => providerIds.Contains(e.SegmentProviderId));
-            }
-
-            return query
+            var rows = query
                 .OrderBy(e => e.StartTicks)
                 .AsNoTracking()
-                .AsEnumerable()
-                .Select(Map)
-                .ToArray();
+                .AsEnumerable();
+
+            if (filterByProvider)
+            {
+                // Only what is switched off is hidden, so what came from a provider that is not installed
+                // (a restored backup, a removed plugin) still shows
+                var installed = _segmentProviders.Select(e => GetProviderId(e.Name)).ToHashSet();
+                var off = _segmentProviders
+                    .Where(e => !IsEnabled(e, libraryOptions))
+                    .Select(e => e.Name)
+                    .Concat(libraryOptions.DisabledMediaSegmentProviders)
+                    .Select(GetProviderId)
+                    .ToHashSet();
+                var shown = rows.Where(e => !off.Contains(e.SegmentProviderId)).ToList();
+
+                // Kept times may have been corrected by hand, so they win over a new detection of the same type
+                var detected = GetProviderId(SegmentDetectionInfo.ProviderName);
+                var kept = shown.Where(e => !installed.Contains(e.SegmentProviderId)).Select(e => e.Type).ToHashSet();
+                rows = shown.Where(e => e.SegmentProviderId != detected || !kept.Contains(e.Type));
+            }
+
+            return rows.Select(Map).ToArray();
         }
     }
 

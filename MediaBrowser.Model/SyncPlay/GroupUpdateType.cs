@@ -48,6 +48,11 @@ namespace MediaBrowser.Model.SyncPlay
         /// <summary>
         /// The library-access-denied error. Sent when a user tries to join a group without required access to the library.
         /// </summary>
-        LibraryAccessDenied
+        LibraryAccessDenied,
+
+        /// <summary>
+        /// The group-settings/info update. Sent when the host changes group settings or host ownership changes.
+        /// </summary>
+        GroupUpdate
     }
 }

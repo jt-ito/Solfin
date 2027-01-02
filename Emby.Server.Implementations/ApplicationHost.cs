@@ -500,7 +500,11 @@ namespace Emby.Server.Implementations
         {
             serviceCollection.AddSingleton(_startupOptions);
 
-            serviceCollection.AddMemoryCache();
+            serviceCollection.AddMemoryCache(options =>
+            {
+                options.ExpirationScanFrequency = TimeSpan.FromMinutes(2);
+                options.CompactionPercentage = 0.25;
+            });
 
             serviceCollection.AddSingleton<IServerConfigurationManager>(ConfigurationManager);
             serviceCollection.AddSingleton<IConfigurationManager>(ConfigurationManager);

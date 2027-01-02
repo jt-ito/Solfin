@@ -143,6 +143,31 @@ public class WaitingGroupStateTests
     }
 
     [Fact]
+    public void Ready_PausedSessionWithinKeyframeTolerance_IsAcceptedWithoutSeek()
+    {
+        var harness = new GroupHarness();
+        var group = harness.Group;
+
+        group.PositionTicks = TimeSpan.FromMinutes(30).Ticks;
+        group.LastActivity = DateTime.UtcNow;
+        group.SetBuffering(harness.First, true);
+        group.SetBuffering(harness.Second, true);
+
+        var state = new WaitingGroupState(NullLoggerFactory.Instance) { ResumePlaying = true };
+        harness.Commands.Clear();
+
+        var keyframeSnappedPosition = group.PositionTicks - TimeSpan.FromSeconds(1).Ticks;
+        state.HandleRequest(
+            new ReadyGroupRequest(DateTime.UtcNow, keyframeSnappedPosition, false, harness.PlaylistItemId),
+            group,
+            GroupStateType.Waiting,
+            harness.First,
+            CancellationToken.None);
+
+        Assert.DoesNotContain(harness.Commands, c => c.Command == SendCommandType.Seek);
+    }
+
+    [Fact]
     public void Ready_ClientResumedWithLowPing_AppliesTheDefaultPingFloorInMilliseconds()
     {
         var harness = new GroupHarness();

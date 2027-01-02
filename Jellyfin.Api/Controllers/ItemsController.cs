@@ -364,7 +364,7 @@ public class ItemsController : BaseJellyfinApiController
                 IncludeItemTypes = includeItemTypes,
                 ExcludeItemTypes = excludeItemTypes,
                 MediaTypes = mediaTypes,
-                Limit = limit.HasValue ? limit.Value * 3 : null,
+                Limit = limit.HasValue ? limit.Value * 2 : null,
                 ParentId = parentId
             };
 

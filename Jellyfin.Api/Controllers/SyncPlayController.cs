@@ -58,8 +58,47 @@ public class SyncPlayController : BaseJellyfinApiController
         [FromBody, Required] NewGroupRequestDto requestData)
     {
         var currentSession = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
-        var syncPlayRequest = new NewGroupRequest(requestData.GroupName.Trim());
+        if (requestData.IsPrivate && string.IsNullOrEmpty(requestData.Pin))
+        {
+            // Asked for a private group: never make an open one instead.
+            return BadRequest();
+        }
+
+        var syncPlayRequest = new NewGroupRequest(
+            requestData.GroupName.Trim(),
+            requestData.IsPrivate,
+            requestData.Pin,
+            requestData.AllowAllPlaybackControl,
+            requestData.AllowAllQueueControl,
+            requestData.AllowAllReactions);
         return Ok(_syncPlayManager.NewGroup(currentSession, syncPlayRequest, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Update settings for the current SyncPlay group (host only).
+    /// </summary>
+    /// <param name="requestData">The updated group settings.</param>
+    /// <response code="204">Group settings updated.</response>
+    /// <response code="400">Invalid settings or not in a group.</response>
+    /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
+    [HttpPost("GroupSettings")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [Authorize(Policy = Policies.SyncPlayIsInGroup)]
+    public async Task<ActionResult> SyncPlayUpdateGroupSettings(
+        [FromBody, Required] UpdateGroupSettingsDto requestData)
+    {
+        var currentSession = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+        var updated = _syncPlayManager.UpdateGroupSettings(
+            currentSession,
+            requestData.GroupName,
+            requestData.IsPrivate,
+            requestData.Pin,
+            requestData.AllowAllPlaybackControl,
+            requestData.AllowAllQueueControl,
+            requestData.AllowAllReactions,
+            CancellationToken.None);
+        return updated ? NoContent() : BadRequest();
     }
 
     /// <summary>
@@ -94,14 +133,23 @@ public class SyncPlayController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("Join")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [Authorize(Policy = Policies.SyncPlayJoinGroup)]
     public async Task<ActionResult> SyncPlayJoinGroup(
         [FromBody, Required] JoinGroupRequestDto requestData)
     {
         var currentSession = await RequestHelpers.GetSession(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
-        var syncPlayRequest = new JoinGroupRequest(requestData.GroupId);
-        _syncPlayManager.JoinGroup(currentSession, syncPlayRequest, CancellationToken.None);
-        return NoContent();
+        var syncPlayRequest = new JoinGroupRequest(requestData.GroupId, requestData.Pin);
+        var joined = _syncPlayManager.JoinGroup(currentSession, syncPlayRequest, CancellationToken.None);
+        if (joined)
+        {
+            return NoContent();
+        }
+
+        return _syncPlayManager.IsJoinLocked(currentSession, requestData.GroupId)
+            ? StatusCode(StatusCodes.Status429TooManyRequests)
+            : Forbid();
     }
 
     /// <summary>

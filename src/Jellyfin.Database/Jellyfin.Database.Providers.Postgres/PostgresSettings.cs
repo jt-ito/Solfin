@@ -94,6 +94,9 @@ public sealed class PostgresSettings
             CommandTimeout = CommandTimeout,
             MaxPoolSize = MaxPoolSize,
             Pooling = true,
+            // Planning the large item queries takes as long as running them, so their plans are kept
+            MaxAutoPrepare = 100,
+            AutoPrepareMinUsages = 2,
             // The embedded server is on this machine and can be busy right after it started.
             Timeout = 30
         }.ToString();

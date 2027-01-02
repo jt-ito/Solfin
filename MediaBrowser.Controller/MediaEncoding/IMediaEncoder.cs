@@ -133,6 +133,14 @@ namespace MediaBrowser.Controller.MediaEncoding
         Task<string> ExtractAudioImage(string path, int? imageStreamIndex, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Generates a waveform thumbnail image from an audio file.
+        /// </summary>
+        /// <param name="path">The audio file path.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Path to the generated temporary image file.</returns>
+        Task<string> ExtractAudioWaveform(string path, CancellationToken cancellationToken);
+
+        /// <summary>
         /// Extracts the video image.
         /// </summary>
         /// <param name="inputFile">Input file.</param>

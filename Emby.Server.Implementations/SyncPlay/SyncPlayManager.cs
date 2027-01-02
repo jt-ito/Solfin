@@ -161,7 +161,26 @@ namespace Emby.Server.Implementations.SyncPlay
         }
 
         /// <inheritdoc />
-        public void JoinGroup(SessionInfo session, JoinGroupRequest request, CancellationToken cancellationToken)
+        public bool IsJoinLocked(SessionInfo session, Guid groupId)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+
+            lock (_groupsLock)
+            {
+                if (!_groups.TryGetValue(groupId, out var group))
+                {
+                    return false;
+                }
+
+                lock (group)
+                {
+                    return group.IsPinLocked(session.UserId);
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public bool JoinGroup(SessionInfo session, JoinGroupRequest request, CancellationToken cancellationToken)
         {
             if (session is null)
             {
@@ -186,19 +205,25 @@ namespace Emby.Server.Implementations.SyncPlay
 
                     var error = new SyncPlayGroupDoesNotExistUpdate(Guid.Empty, string.Empty);
                     _sessionManager.SendSyncPlayGroupUpdate(session.Id, error, CancellationToken.None);
-                    return;
+                    return true;
                 }
 
                 // Group lock required to let other requests end first.
                 lock (group)
                 {
+                    if (!group.VerifyPin(session.UserId, request.Pin))
+                    {
+                        _logger.LogWarning("Session {SessionId} failed PIN check for private group {GroupId}.", session.Id, group.GroupId.ToString());
+                        return false;
+                    }
+
                     if (!group.HasAccessToPlayQueue(user))
                     {
                         _logger.LogWarning("Session {SessionId} tried to join group {GroupId} but does not have access to some content of the playing queue.", session.Id, group.GroupId.ToString());
 
                         var error = new SyncPlayLibraryAccessDeniedUpdate(group.GroupId, string.Empty);
                         _sessionManager.SendSyncPlayGroupUpdate(session.Id, error, CancellationToken.None);
-                        return;
+                        return true;
                     }
 
                     if (_sessionToGroupMap.TryGetValue(session.Id, out var existingGroup))
@@ -208,7 +233,7 @@ namespace Emby.Server.Implementations.SyncPlay
                             // Restore session. The session is already in the group and has already
                             // been counted, so the counter must not be incremented a second time.
                             group.SessionJoin(session, request, cancellationToken);
-                            return;
+                            return true;
                         }
 
                         var leaveGroupRequest = new LeaveGroupRequest();
@@ -222,7 +247,40 @@ namespace Emby.Server.Implementations.SyncPlay
 
                     UpdateSessionsCounter(session.UserId, 1);
                     group.SessionJoin(session, request, cancellationToken);
+                    return true;
                 }
+            }
+        }
+
+        /// <inheritdoc />
+        public bool UpdateGroupSettings(
+            SessionInfo session,
+            string groupName,
+            bool? isPrivate,
+            string pin,
+            bool? allowAllPlaybackControl,
+            bool? allowAllQueueControl,
+            bool? allowAllReactions,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+
+            if (!_sessionToGroupMap.TryGetValue(session.Id, out var group))
+            {
+                return false;
+            }
+
+            lock (group)
+            {
+                return group.UpdateSettings(
+                    session,
+                    groupName,
+                    isPrivate,
+                    pin,
+                    allowAllPlaybackControl,
+                    allowAllQueueControl,
+                    allowAllReactions,
+                    cancellationToken);
             }
         }
 
@@ -352,6 +410,11 @@ namespace Emby.Server.Implementations.SyncPlay
             IReadOnlyList<string> members;
             lock (group)
             {
+                if (!group.TryReact(session))
+                {
+                    return false;
+                }
+
                 members = group.GetSessionIds();
             }
 

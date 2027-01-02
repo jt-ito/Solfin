@@ -27,7 +27,7 @@ public class SubtitleExtractionTaskTests
     public SubtitleExtractionTaskTests()
     {
         var video = new Video { Name = "Test" };
-        _libraryManager.Setup(l => l.GetCount(It.IsAny<InternalItemsQuery>())).Returns(1);
+        _libraryManager.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns(new List<Guid> { Guid.NewGuid() });
         _libraryManager.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new List<BaseItem> { video });
 
         _task = new SubtitleExtractionTask(

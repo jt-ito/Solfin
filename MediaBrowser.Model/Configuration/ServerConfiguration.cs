@@ -1,4 +1,4 @@
-﻿#pragma warning disable CS1591
+#pragma warning disable CS1591
 #pragma warning disable CA1819
 
 using System;
@@ -162,6 +162,16 @@ public class ServerConfiguration : BaseApplicationConfiguration
     /// </summary>
     /// <value>The close inactive session threshold in minutes. 0 to disable.</value>
     public int InactiveSessionThreshold { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether automatic inactive user kicking is enabled.
+    /// </summary>
+    public bool AutoKickInactiveEnabled { get; set; }
+
+    /// <summary>
+    /// Gets or sets the threshold in minutes for automatic inactive user kicking.
+    /// </summary>
+    public int AutoKickInactiveMinutes { get; set; } = 30;
 
     /// <summary>
     /// Gets or sets the delay in seconds that we will wait after a file system change to try and discover what has been added/removed

@@ -264,10 +264,10 @@ public sealed class EmbeddedPostgresServer
             .AppendLine("listen_addresses = '" + _settings.Host + "'")
             .AppendLine("port = " + _settings.Port)
             .AppendLine("max_connections = 100")
-            .AppendLine("shared_buffers = 128MB")
-            .AppendLine("effective_cache_size = 1GB")
-            .AppendLine("work_mem = 16MB")
-            .AppendLine("maintenance_work_mem = 128MB")
+            .AppendLine("shared_buffers = 64MB")
+            .AppendLine("effective_cache_size = 512MB")
+            .AppendLine("work_mem = 8MB")
+            .AppendLine("maintenance_work_mem = 64MB")
             // A crash can lose the last fraction of a second of writes, but never corrupts the database. Playback
             // progress is saved all the time, so waiting for the disk each time is not worth it.
             .AppendLine("synchronous_commit = off")

@@ -25,12 +25,43 @@ namespace MediaBrowser.Controller.SyncPlay
         GroupInfoDto NewGroup(SessionInfo session, NewGroupRequest request, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Whether the user is shut out of a group for a while after too many wrong PINs.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <param name="groupId">The group.</param>
+        /// <returns><c>true</c> if locked out.</returns>
+        bool IsJoinLocked(SessionInfo session, Guid groupId);
+
+        /// <summary>
         /// Adds the session to a group.
         /// </summary>
         /// <param name="session">The session.</param>
         /// <param name="request">The request.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        void JoinGroup(SessionInfo session, JoinGroupRequest request, CancellationToken cancellationToken);
+        /// <returns><c>true</c> if joined or already handled without a PIN error; <c>false</c> if the PIN was invalid.</returns>
+        bool JoinGroup(SessionInfo session, JoinGroupRequest request, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Updates the group settings when requested by the host.
+        /// </summary>
+        /// <param name="session">The requesting session.</param>
+        /// <param name="groupName">Optional new group name.</param>
+        /// <param name="isPrivate">Optional privacy flag.</param>
+        /// <param name="pin">Optional PIN.</param>
+        /// <param name="allowAllPlaybackControl">Optional playback control permission.</param>
+        /// <param name="allowAllQueueControl">Optional queue edit permission.</param>
+        /// <param name="allowAllReactions">Optional reaction permission.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns><c>true</c> if updated; <c>false</c> if unauthorized or invalid.</returns>
+        bool UpdateGroupSettings(
+            SessionInfo session,
+            string groupName,
+            bool? isPrivate,
+            string pin,
+            bool? allowAllPlaybackControl,
+            bool? allowAllQueueControl,
+            bool? allowAllReactions,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// Removes the session from a group.

@@ -22,15 +22,18 @@ internal sealed class SearchNameIndex
     private const int MaxEntries = 250_000;
 
     private static readonly TimeSpan _minimumAge = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan _idleEviction = TimeSpan.FromMinutes(15);
 
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly Guid _placeholderId;
     private readonly Lock _gate = new();
 
-    private Snapshot _snapshot = new([], []);
+    private Snapshot _snapshot = new([], [], false);
     private DateTime _builtAt = DateTime.MinValue;
+    private DateTime _lastAccessedAt = DateTime.MinValue;
     private bool _dirty = true;
     private Task<Snapshot>? _building;
+    private Timer? _evictionTimer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SearchNameIndex"/> class.
@@ -75,6 +78,9 @@ internal sealed class SearchNameIndex
     {
         lock (_gate)
         {
+            _lastAccessedAt = DateTime.UtcNow;
+            _evictionTimer ??= new Timer(EvictIfIdle, null, _idleEviction, _idleEviction);
+
             if (!NeedsBuild())
             {
                 return Task.FromResult(_snapshot);
@@ -89,6 +95,26 @@ internal sealed class SearchNameIndex
             }
 
             return building.WaitAsync(cancellationToken);
+        }
+    }
+
+    private void EvictIfIdle(object? state)
+    {
+        lock (_gate)
+        {
+            if (_building is not null || _builtAt == DateTime.MinValue)
+            {
+                return;
+            }
+
+            if (DateTime.UtcNow - _lastAccessedAt >= _idleEviction)
+            {
+                _snapshot = new([], [], false);
+                _builtAt = DateTime.MinValue;
+                _dirty = true;
+                _evictionTimer?.Dispose();
+                _evictionTimer = null;
+            }
         }
     }
 
@@ -110,13 +136,34 @@ internal sealed class SearchNameIndex
                 var rows = await dbContext.BaseItems
                     .AsNoTracking()
                     .Where(e => e.Id != _placeholderId && !e.IsVirtualItem && e.CleanName != null)
-                    .Select(e => new { e.Id, e.CleanName, e.OriginalTitle })
+                    .Select(e => new
+                    {
+                        e.Id,
+                        e.CleanName,
+                        e.OriginalTitle,
+                        e.SortName,
+                        e.Type,
+                        e.MediaType,
+                        e.PrimaryVersionId
+                    })
                     .Take(MaxEntries)
                     .ToArrayAsync(CancellationToken.None)
                     .ConfigureAwait(false);
 
                 var places = new Dictionary<string, int>(StringComparer.Ordinal);
                 var vocabulary = new List<string>();
+                var internPool = new Dictionary<string, string>(StringComparer.Ordinal);
+
+                string Intern(string value)
+                {
+                    if (!internPool.TryGetValue(value, out var interned))
+                    {
+                        internPool[value] = value;
+                        return value;
+                    }
+
+                    return interned;
+                }
 
                 int[] Places(string[] words)
                 {
@@ -139,10 +186,16 @@ internal sealed class SearchNameIndex
                 var entries = rows
                     .Select(row => new Entry(
                         row.Id,
+                        row.CleanName!,
+                        row.OriginalTitle?.ToLowerInvariant(),
+                        row.SortName?.ToLowerInvariant(),
+                        Intern(row.Type),
+                        row.MediaType is null ? null : Intern(row.MediaType),
+                        row.PrimaryVersionId,
                         Places(SearchMatching.SplitWords(row.CleanName)),
                         Places(SearchMatching.SplitWords(row.OriginalTitle?.GetCleanValue()))))
                     .ToArray();
-                var snapshot = new Snapshot(entries, vocabulary.ToArray());
+                var snapshot = new Snapshot(entries, vocabulary.ToArray(), rows.Length < MaxEntries);
 
                 lock (_gate)
                 {
@@ -163,17 +216,33 @@ internal sealed class SearchNameIndex
     }
 
     /// <summary>
-    /// The words of the name and of the original title of an item, as places in the vocabulary.
+    /// Searchable fields and vocabulary word indices for a single item.
     /// </summary>
     /// <param name="Id">The id of the item.</param>
+    /// <param name="CleanName">The normalized name.</param>
+    /// <param name="OriginalTitleLower">The lowercased original title, if any.</param>
+    /// <param name="SortNameLower">The lowercased sort name, if any.</param>
+    /// <param name="Type">The item entity type name.</param>
+    /// <param name="MediaType">The media type name, if any.</param>
+    /// <param name="PrimaryVersionId">The primary version id if this item is an alternate version.</param>
     /// <param name="Words">The words of the name.</param>
     /// <param name="OriginalWords">The words of the original title; none without one.</param>
-    internal readonly record struct Entry(Guid Id, int[] Words, int[] OriginalWords);
+    internal readonly record struct Entry(
+        Guid Id,
+        string CleanName,
+        string? OriginalTitleLower,
+        string? SortNameLower,
+        string Type,
+        string? MediaType,
+        Guid? PrimaryVersionId,
+        int[] Words,
+        int[] OriginalWords);
 
     /// <summary>
-    /// Everything that was read: the items, and the distinct words they are made of.
+    /// Everything that was read: the items, the distinct words they are made of, and whether the snapshot covers the full library.
     /// </summary>
     /// <param name="Entries">The items.</param>
     /// <param name="Vocabulary">The distinct words; the words of the items are places in this list.</param>
-    internal sealed record Snapshot(Entry[] Entries, string[] Vocabulary);
+    /// <param name="IsComplete">True when the library has fewer than MaxEntries items so in-memory search is exhaustive.</param>
+    internal sealed record Snapshot(Entry[] Entries, string[] Vocabulary, bool IsComplete);
 }

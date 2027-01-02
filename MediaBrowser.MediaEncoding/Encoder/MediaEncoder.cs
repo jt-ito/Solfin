@@ -626,6 +626,35 @@ namespace MediaBrowser.MediaEncoding.Encoder
         }
 
         /// <inheritdoc />
+        public Task<string> ExtractAudioWaveform(string path, CancellationToken cancellationToken)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(path);
+
+            var inputArgument = GetInputPathArgument(path, new MediaSourceInfo
+            {
+                Protocol = MediaProtocol.File
+            });
+
+            var tempExtractPath = Path.Combine(_configurationManager.ApplicationPaths.TempDirectory, Guid.NewGuid() + ".jpg");
+            Directory.CreateDirectory(Path.GetDirectoryName(tempExtractPath));
+
+            var args = string.Format(
+                CultureInfo.InvariantCulture,
+                "-i {0} -threads {1} -v quiet -filter_complex \"color=c=#111116:s=600x600[bg];[0:a]aformat=channel_layouts=mono,showwavespic=s=600x420:colors=#B4A5F8:scale=sqrt[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2:format=auto\" -vframes 1 -f image2 \"{2}\"",
+                inputArgument,
+                _threads,
+                tempExtractPath);
+
+            var timeoutMs = _configurationManager.Configuration.ImageExtractionTimeoutMs;
+            if (timeoutMs <= 0)
+            {
+                timeoutMs = DefaultSdrImageExtractionTimeout;
+            }
+
+            return RunImageExtractionProcessAsync(inputArgument, args, tempExtractPath, timeoutMs, cancellationToken);
+        }
+
+        /// <inheritdoc />
         public Task<string> ExtractVideoImage(string inputFile, string container, MediaSourceInfo mediaSource, MediaStream videoStream, Video3DFormat? threedFormat, TimeSpan? offset, CancellationToken cancellationToken)
         {
             return ExtractImage(inputFile, container, videoStream, null, mediaSource, false, threedFormat, offset, ImageFormat.Jpg, cancellationToken);
@@ -802,6 +831,22 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
             }
 
+            var timeoutMs = _configurationManager.Configuration.ImageExtractionTimeoutMs;
+            if (timeoutMs <= 0)
+            {
+                timeoutMs = enableHdrExtraction ? DefaultHdrImageExtractionTimeout : DefaultSdrImageExtractionTimeout;
+            }
+
+            return await RunImageExtractionProcessAsync(inputPath, args, tempExtractPath, timeoutMs, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<string> RunImageExtractionProcessAsync(
+            string inputPath,
+            string args,
+            string tempExtractPath,
+            int timeoutMs,
+            CancellationToken cancellationToken)
+        {
             var process = new Process
             {
                 StartInfo = new ProcessStartInfo
@@ -823,12 +868,6 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 using (await _thumbnailResourcePool.LockAsync(cancellationToken).ConfigureAwait(false))
                 {
                     StartProcess(processWrapper);
-
-                    var timeoutMs = _configurationManager.Configuration.ImageExtractionTimeoutMs;
-                    if (timeoutMs <= 0)
-                    {
-                        timeoutMs = enableHdrExtraction ? DefaultHdrImageExtractionTimeout : DefaultSdrImageExtractionTimeout;
-                    }
 
                     try
                     {

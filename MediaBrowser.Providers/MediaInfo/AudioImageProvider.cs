@@ -59,35 +59,80 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <inheritdoc />
         public Task<DynamicImageResponse> GetImage(BaseItem item, ImageType type, CancellationToken cancellationToken)
         {
+            var audioItem = (Audio)item;
             var imageStreams = _mediaSourceManager.GetMediaStreams(new MediaStreamQuery
             {
                 ItemId = item.Id,
                 Type = MediaStreamType.EmbeddedImage
             });
 
-            // Can't extract if we didn't find a video stream in the file
-            if (imageStreams.Count == 0)
+            if (imageStreams.Count > 0)
             {
-                return Task.FromResult(new DynamicImageResponse { HasImage = false });
+                return GetEmbeddedImage(audioItem, imageStreams, cancellationToken);
             }
 
-            return GetImage((Audio)item, imageStreams, cancellationToken);
+            return GetWaveformImage(audioItem, cancellationToken);
         }
 
-        private async Task<DynamicImageResponse> GetImage(Audio item, IReadOnlyList<MediaStream> imageStreams, CancellationToken cancellationToken)
+        private Task<DynamicImageResponse> GetEmbeddedImage(Audio item, IReadOnlyList<MediaStream> imageStreams, CancellationToken cancellationToken)
         {
-            var path = GetAudioImagePath(item);
+            var path = GetAudioImagePath(item, isWaveform: false);
 
-            if (!File.Exists(path))
+            return GetOrCreateCachedImageAsync(path, () =>
             {
-                var directoryName = Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Invalid path '{path}'");
-                Directory.CreateDirectory(directoryName);
                 var imageStream = imageStreams.FirstOrDefault(i => (i.Comment ?? string.Empty).Contains("front", StringComparison.OrdinalIgnoreCase)) ??
                     imageStreams.FirstOrDefault(i => (i.Comment ?? string.Empty).Contains("cover", StringComparison.OrdinalIgnoreCase)) ??
                     imageStreams.FirstOrDefault();
                 var imageStreamIndex = imageStream?.Index;
 
-                var tempFile = await _mediaEncoder.ExtractAudioImage(item.Path, imageStreamIndex, cancellationToken).ConfigureAwait(false);
+                return _mediaEncoder.ExtractAudioImage(item.Path, imageStreamIndex, cancellationToken);
+            });
+        }
+
+        private async Task<DynamicImageResponse> GetWaveformImage(Audio item, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrEmpty(item.Path))
+            {
+                return new DynamicImageResponse { HasImage = false };
+            }
+
+            var audioStreams = _mediaSourceManager.GetMediaStreams(new MediaStreamQuery
+            {
+                ItemId = item.Id,
+                Type = MediaStreamType.Audio
+            });
+
+            if (audioStreams.Count == 0)
+            {
+                return new DynamicImageResponse { HasImage = false };
+            }
+
+            var path = GetAudioImagePath(item, isWaveform: true);
+
+            try
+            {
+                return await GetOrCreateCachedImageAsync(
+                    path,
+                    () => _mediaEncoder.ExtractAudioWaveform(item.Path, cancellationToken)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return new DynamicImageResponse { HasImage = false };
+            }
+        }
+
+        private async Task<DynamicImageResponse> GetOrCreateCachedImageAsync(string path, Func<Task<string>> extractTempFileAsync)
+        {
+            if (!File.Exists(path))
+            {
+                var directoryName = Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Invalid path '{path}'");
+                Directory.CreateDirectory(directoryName);
+
+                var tempFile = await extractTempFileAsync().ConfigureAwait(false);
 
                 File.Copy(tempFile, path, true);
 
@@ -107,11 +152,15 @@ namespace MediaBrowser.Providers.MediaInfo
             };
         }
 
-        private string GetAudioImagePath(Audio item)
+        private string GetAudioImagePath(Audio item, bool isWaveform = false)
         {
             string filename;
 
-            if (item.GetType() == typeof(Audio))
+            if (isWaveform)
+            {
+                filename = item.Id.ToString("N", CultureInfo.InvariantCulture) + "-waveform.jpg";
+            }
+            else if (item.GetType() == typeof(Audio))
             {
                 if (item.AlbumArtists.Count > 0
                     && !string.IsNullOrWhiteSpace(item.Album)

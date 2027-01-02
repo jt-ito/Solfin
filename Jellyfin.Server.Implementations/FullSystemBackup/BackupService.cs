@@ -130,6 +130,8 @@ public class BackupService : IBackupService
                 throw new NotSupportedException($"The loaded archive '{archivePath}' is made for a newer version of Jellyfin ({manifest.ServerVersion}) and cannot be loaded in this version.");
             }
 
+            var databaseConfigPath = Path.GetFullPath(Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "database.xml"));
+
             void CopyDirectory(string source, string target, string[]? exclude = null)
             {
                 var fullSourcePath = NormalizePathSeparator(Path.GetFullPath(source) + Path.DirectorySeparatorChar);
@@ -148,6 +150,12 @@ public class BackupService : IBackupService
                     if (!sourcePath.StartsWith(fullSourcePath, StringComparison.Ordinal)
                         || !targetPath.StartsWith(fullTargetRoot, StringComparison.Ordinal)
                         || Path.EndsInDirectorySeparator(item.FullName))
+                    {
+                        continue;
+                    }
+
+                    // Where the database is belongs to this install; another server's file would point it at a database it does not have
+                    if (string.Equals(targetPath, databaseConfigPath, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -190,8 +198,18 @@ public class BackupService : IBackupService
                     var historyRepository = dbContext.GetService<IHistoryRepository>();
                     await historyRepository.CreateIfNotExistsAsync().ConfigureAwait(false);
 
+                    // The tables stay as this server made them, so its own record of them stays too. A backup from another
+                    // database (SQLite into PostgreSQL) does not have those rows.
+                    var schema = dbContext.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+                    schema.ExceptWith(historyEntries.Select(e => e.MigrationId));
+
                     foreach (var item in await historyRepository.GetAppliedMigrationsAsync(CancellationToken.None).ConfigureAwait(false))
                     {
+                        if (schema.Contains(item.MigrationId))
+                        {
+                            continue;
+                        }
+
                         var insertScript = historyRepository.GetDeleteScript(item.MigrationId);
                         await dbContext.Database.ExecuteSqlRawAsync(insertScript).ConfigureAwait(false);
                     }
@@ -390,6 +408,11 @@ public class BackupService : IBackupService
 
                                             var item = enumerator.Current;
                                             if (backupOptions.JellyfinCompatible && item is Preference preference && ToridameOnlyPreferences.Contains(preference.Kind))
+                                            {
+                                                continue;
+                                            }
+
+                                            if (!backupOptions.IntroSkipper && item is MediaSegment)
                                             {
                                                 continue;
                                             }
@@ -606,6 +629,7 @@ public class BackupService : IBackupService
             Metadata = options.Metadata,
             Subtitles = options.Subtitles,
             Trickplay = options.Trickplay,
+            IntroSkipper = options.IntroSkipper,
             Database = options.Database
         };
     }
@@ -617,6 +641,7 @@ public class BackupService : IBackupService
             Metadata = options.Metadata,
             Subtitles = options.Subtitles,
             Trickplay = options.Trickplay,
+            IntroSkipper = options.IntroSkipper,
             Database = options.Database
         };
     }

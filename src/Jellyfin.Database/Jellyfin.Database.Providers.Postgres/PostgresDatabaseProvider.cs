@@ -167,7 +167,9 @@ public sealed class PostgresDatabaseProvider : IJellyfinDatabaseProvider
         var tables = string.Join(", ", tableNames.Select(e => "\"" + e + "\""));
         if (tables.Length > 0)
         {
+#pragma warning disable EF1002 // Table names come from the model, and names cannot be SQL parameters
             await dbContext.Database.ExecuteSqlRawAsync($"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE").ConfigureAwait(false);
+#pragma warning restore EF1002
         }
     }
 

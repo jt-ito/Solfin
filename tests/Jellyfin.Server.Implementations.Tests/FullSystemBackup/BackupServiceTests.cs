@@ -160,6 +160,24 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(!jellyfinCompatible, kinds.Contains((int)PreferenceKind.HiddenContentPin));
     }
 
+    [Fact]
+    public async Task RestoreBackupAsync_KeepsThisInstallsDatabaseSettings()
+    {
+        var database = Path.Combine(_configurationDirectoryPath, "database.xml");
+        var system = Path.Combine(_configurationDirectoryPath, "system.xml");
+        await File.WriteAllTextAsync(database, "theirs", TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await File.WriteAllTextAsync(system, "theirs", TestContext.Current.CancellationToken).ConfigureAwait(true);
+        var service = CreateBackupService();
+        var manifest = await service.CreateBackupAsync(new BackupOptionsDto { Database = false }).ConfigureAwait(true);
+
+        await File.WriteAllTextAsync(database, "mine", TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await File.WriteAllTextAsync(system, "mine", TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await service.RestoreBackupAsync(manifest.Path).ConfigureAwait(true);
+
+        Assert.Equal("mine", await File.ReadAllTextAsync(database, TestContext.Current.CancellationToken).ConfigureAwait(true));
+        Assert.Equal("theirs", await File.ReadAllTextAsync(system, TestContext.Current.CancellationToken).ConfigureAwait(true));
+    }
+
     private BackupService CreateBackupService()
     {
         var factory = new Mock<IDbContextFactory<JellyfinDbContext>>();
@@ -173,6 +191,8 @@ public sealed class BackupServiceTests : IDisposable
         applicationPaths.Setup(a => a.BackupPath).Returns(_backupPath);
         applicationPaths.Setup(a => a.ConfigurationDirectoryPath).Returns(_configurationDirectoryPath);
         applicationPaths.Setup(a => a.DataPath).Returns(Path.Combine(_testRoot, "Data"));
+        applicationPaths.Setup(a => a.CachePath).Returns(Path.Combine(_testRoot, "Cache"));
+        applicationPaths.Setup(a => a.ProgramDataPath).Returns(_testRoot);
         applicationPaths.Setup(a => a.RootFolderPath).Returns(Path.Combine(_testRoot, "Root"));
         applicationPaths.Setup(a => a.InternalMetadataPath).Returns(Path.Combine(_testRoot, "Metadata"));
         applicationPaths.Setup(a => a.DefaultInternalMetadataPath).Returns(Path.Combine(_testRoot, "MetadataDefault"));
